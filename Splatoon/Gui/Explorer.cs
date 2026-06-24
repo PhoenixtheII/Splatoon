@@ -2,6 +2,8 @@
 using ECommons.GameFunctions;
 using ECommons.LanguageHelpers;
 using ECommons.MathHelpers;
+using FFXIVClientStructs.FFXIV.Client.Game.Character;
+using FFXIVClientStructs.FFXIV.Client.Game.Object;
 using Splatoon.Memory;
 
 namespace Splatoon.Gui;
@@ -48,6 +50,9 @@ internal static unsafe class Explorer
 
     internal static void DrawGameObject(IGameObject obj)
     {
+        ImGuiEx.TextCopy($"VTable: {(nint)obj.Struct()->VirtualTable:X16} / {VTableClassifier.Classify(obj.Struct())}");
+        ImGuiEx.TextCopy($"Struct kind: {obj.Struct()->ObjectKind}/{obj.Struct()->SubKind}/{obj.Struct()->BattleNpcSubKind}");
+        ImGuiEx.TextCopy($"GOID: {obj.Struct()->GetGameObjectId().ObjectId}/{obj.Struct()->GetGameObjectId().Type}");
         ImGuiEx.TextCopy($"GameObject {obj}");
         ImGuiEx.TextCopy($"ObjectKind: {obj.ObjectKind}");
         ImGuiEx.TextCopy($"{"Position".Loc()}: {obj.Position.X} {obj.Position.Y} {obj.Position.Z}");
@@ -81,7 +86,7 @@ internal static unsafe class Explorer
             ImGuiEx.TextCopy("---------- Character ----------");
             ImGuiEx.TextCopy($"{"HP".Loc()}: {c.CurrentHp} / {c.MaxHp}");
             ImGuiEx.TextCopy($"{"Name NPC ID".Loc()}: {c.NameId}");
-            ImGuiEx.TextWrappedCopy($"Customize: {c.Customize.Select(x => $"{x:X2}").Join(" ")}");
+            ImGuiEx.TextWrappedCopy($"Customize: {c.Customize.ToArray().Select(x => $"{x:X2}").Join(" ")}");
             ImGuiEx.TextCopy($"ModelCharaId: {c.Struct()->ModelContainer.ModelCharaId}");
             ImGuiEx.TextCopy($"{"Visible".Loc()}: {c.IsCharacterVisible()}");
             ImGuiEx.TextCopy($"TargetObject: {c.TargetObject}");
@@ -89,6 +94,7 @@ internal static unsafe class Explorer
             ImGuiEx.TextCopy($"EventState:  {c.Struct()->EventState}");
             ImGuiEx.TextCopy($"VFX Container:  {(nint)(&c.Struct()->Vfx):X16}");
             ImGuiEx.TextCopy($"StatusLoopVfxId:  {c.Struct()->StatusLoopVfxId}");
+            ImGuiEx.TextCopy($"Animation:  {c.Struct()->Timeline.AnimationState.ToArray().Print()}");
             ImGuiEx.TextCopy($"Tethers:  {c.Struct()->Vfx.Tethers.ToArray().Select(x => $"ID: {x.Id} Progress: {x.Progress} Target: {x.TargetId.ObjectId:X8}").Print(" | ")}");
             ImGuiEx.Text("VFX");
             if(c.TryGetVfx(out var fx))
@@ -112,10 +118,12 @@ internal static unsafe class Explorer
             }
             ImGuiEx.TextCopy($"IsFlying: {*(byte*)(c.Address + 528 + 1020):X16}");
         }
-        if(obj is IBattleChara b)
+        if(obj.IsBattleChara(out var b))
         {
             ImGuiEx.TextCopy("---------- Battle chara ----------");
-            ImGuiEx.TextCopy($"{"Casting".Loc()}: {b.IsCasting}, {"Action ID".Loc()} = {b.CastActionId.Format()}, {"Type".Loc()} = {b.CastActionType}, {"Cast time".Loc()}: {b.CurrentCastTime:F1}/{b.TotalCastTime:F1}");
+            ImGuiEx.TextCopy($"StatusManager: {(nint)b.Struct()->GetStatusManager()}");
+            ImGuiEx.TextCopy($"CastInfo: {(nint)b.Struct()->GetCastInfo()}");
+            ImGuiEx.TextCopy($"{"Casting".Loc()}: {b.IsCasting}, {"Action ID".Loc()} = {b.CastInfo.ActionId.Format()}, {"Type".Loc()} = {b.CastInfo.ActionType}, {"Cast time".Loc()}: {b.CastInfo.CurrentCastTime:F1}/{b.CastInfo.TotalCastTime:F1}");
             if(AttachedInfo.CastInfos.TryGetValue(b.Address, out var info))
             {
                 ImGuiEx.TextCopy($"{"Overcast".Loc()}: ID={info.ID}, StartTime={info.StartTime}, Age={info.AgeF:F1}");

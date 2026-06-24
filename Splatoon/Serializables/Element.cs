@@ -45,7 +45,6 @@ public class Element
         };
     }
 
-
     public string Name = "";
     public InternationalString InternationalName = new();
     [NonSerialized] internal Guid GUID = Guid.NewGuid();
@@ -219,6 +218,8 @@ public class Element
     [DefaultValue(false)] public bool ConditionalReset = false;
     [DefaultValue(false)] public bool RotationOverride = false;
     [DefaultValue(false)] public bool RotationOverrideAngleOnlyMode = false;
+    [DefaultValue(false)] public bool RotationOverrideFaceMode = false;
+    public List<string> RotationOverrideFaceModePlaceholders = [];
     public Point2 RotationOverridePoint = new();
     [DefaultValue(0f)] public float RotationOverrideAddAngle = 0f;
     public HashSet<ObjectKind> ObjectKinds = [];
@@ -238,16 +239,27 @@ public class Element
     public List<int> EnumerationOrder = [];
     public Point2 EnumerationCenter = Vector2.Zero.ToPoint2();
     public Point2 EnumerationStart = Vector2.Zero.ToPoint2();
+    public List<uint> AnimationIds = [];
+    [DefaultValue(false)] public bool AnimationInverted = false;
+    [DefaultValue(false)] public bool UsePlaceholderAsRefPosition = false;
+    [DefaultValue(false)] public bool UsePlaceholderAsOffPosition = false;
+    [DefaultValue(PairingMode.One_to_one)] public PairingMode PairingMode = PairingMode.One_to_one;
+    public List<string> PlaceholdersRefPosition = [];
+    public List<string> PlaceholdersOffPosition = [];
 
     internal float CastFractionOverride = 0f;
 
+    public bool ShouldSerializeRotationOverrideFaceModePlaceholders() => RotationOverrideFaceMode && RotationOverrideFaceModePlaceholders.Count > 0;
+    public bool ShouldSerializePlaceholdersRefPosition() => PlaceholdersRefPosition.Count > 0 && UsePlaceholderAsRefPosition;
+    public bool ShouldSerializePlaceholdersOffPosition() => PlaceholdersOffPosition.Count > 0 && UsePlaceholderAsOffPosition;
+    public bool ShouldSerializeAnimationIds() => AnimationIds.Count > 0;
     public bool ShouldSerializeEnumerationCenter() => Enumeration != EnumerationType.None;
     public bool ShouldSerializeEnumerationStart() => Enumeration != EnumerationType.None;
     public bool ShouldSerializeEnumerationOrder() => Enumeration != EnumerationType.None;
     public bool ShouldSerializeMapEffects() => MapEffects.Count > 0;
     public bool ShouldSerializeHitboxRadiusMin() => HitboxRadiusMin != 0f && UseHitboxRadius;
     public bool ShouldSerializeHitboxRadiusMax() => HitboxRadiusMax != 0f && UseHitboxRadius;
-    public bool ShouldSerializeDistanceSourcePlaceholder() => this.LimitDistance && UseDistanceSourcePlaceholder;
+    public bool ShouldSerializeDistanceSourcePlaceholder() => LimitDistance && UseDistanceSourcePlaceholder;
     public bool ShouldSerializeoverlayTextIntl() => !overlayTextIntl.IsEmpty();
     public bool ShouldSerializeObjectKinds() => ObjectKinds.Count > 0;
     public bool ShouldSerializeRotationOverridePoint() => RotationOverride;
@@ -296,4 +308,49 @@ public class Element
     public bool ShouldSerializepulseFrequency() => ShouldSerializecastAnimation() && castAnimation is CastAnimationKind.Pulse;
     public bool ShouldSerializerefActorTetherConnectedWithPlayer() => refActorTether;
 
+    public Vector3 RefPosition
+    {
+        get => new(refX, refZ, refY);
+        set
+        {
+            refX = value.X;
+            refY = value.Z;
+            refZ = value.Y;
+        }
+    }
+    public Vector3 RefPositionXZY
+    {
+        get => new(refX, refY, refZ);
+        set
+        {
+            refX = value.X;
+            refY = value.Y;
+            refZ = value.Z;
+        }
+    }
+    public bool ShouldSerializeRefPosition() => false;
+    public bool ShouldSerializeRefPositionXZY() => false;
+
+    public Vector3 OffPosition
+    {
+        get => new(offX, offZ, offY);
+        set
+        {
+            offX = value.X;
+            offY = value.Z;
+            offZ = value.Y;
+        }
+    }
+    public Vector3 OffPositionXZY
+    {
+        get => new(offX, offY, offZ);
+        set
+        {
+            offX = value.X;
+            offY = value.Y;
+            offZ = value.Z;
+        }
+    }
+    public bool ShouldSerializeOffPosition() => false;
+    public bool ShouldSerializeOffPositionXZY() => false;
 }

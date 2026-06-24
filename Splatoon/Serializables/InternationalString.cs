@@ -3,6 +3,7 @@ using Dalamud.Interface.Colors;
 using Dalamud.Interface.Components;
 using ECommons.LanguageHelpers;
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using TerraFX.Interop.Windows;
 
 namespace Splatoon;
@@ -17,26 +18,71 @@ public class InternationalString
     [DefaultValue("")] public string Fr = string.Empty;
     [DefaultValue("")] public string Other = string.Empty;
 
+    public InternationalString() { }
+
+    public InternationalString(string en = "", string jp = "", string de = "", string fr = "", string other = "")
+    {
+        this.En = en ?? string.Empty;
+        this.Jp = jp ?? string.Empty;
+        this.De = de ?? string.Empty;
+        this.Fr = fr ?? string.Empty;
+        this.Other = other ?? string.Empty;
+    }
+
+    /// <summary>
+    /// If you want to print strings depending on game locale, use this.
+    /// </summary>
+    /// <param name="default"></param>
+    /// <param name="en"></param>
+    /// <param name="jp"></param>
+    /// <param name="de"></param>
+    /// <param name="fr"></param>
+    /// <param name="other"></param>
+    /// <returns></returns>
+    public static string Print(string @default = "", string en = "", string jp = "", string de = "", string fr = "", string other = "")
+    {
+        return new InternationalString(en, jp, de, fr, other).Get(@default);
+    }
+
     public string Get(string defaultString = "", ClientLanguage? language = null)
     {
+        Normalize();
+        defaultString ??= string.Empty;
         language ??= Svc.Data.Language;
-        if(language == ClientLanguage.English)
+        var ret = language switch
         {
-            return En == string.Empty ? defaultString : En; 
-        }
-        else if(language == ClientLanguage.Japanese)
-        {
-            return Jp == string.Empty ? defaultString : Jp; 
-        }
-        else if(language == ClientLanguage.German)
-        {
-            return De == string.Empty ? defaultString : De; 
-        }
-        else if(language == ClientLanguage.French)
-        {
-            return Fr == string.Empty ? defaultString : Fr; 
-        }
-        else return Other == string.Empty ? defaultString : Other;
+            ClientLanguage.English => En,
+            ClientLanguage.Japanese => Jp,
+            ClientLanguage.German => De,
+            ClientLanguage.French => Fr,
+            _ => Other
+        };
+
+        if(!ret.IsNullOrEmpty())
+            return ret;
+        if(!defaultString.IsNullOrEmpty())
+            return defaultString;
+        if(!En.IsNullOrEmpty())
+            return En;
+        if(!Other.IsNullOrEmpty())
+            return Other;
+        if(!Jp.IsNullOrEmpty())
+            return Jp;
+        if(!De.IsNullOrEmpty())
+            return De;
+        if(!Fr.IsNullOrEmpty())
+            return Fr;
+        return string.Empty;
+    }
+
+    private void Normalize()
+    {
+        guid ??= Guid.NewGuid().ToString();
+        En ??= string.Empty;
+        Jp ??= string.Empty;
+        De ??= string.Empty;
+        Fr ??= string.Empty;
+        Other ??= string.Empty;
     }
 
     internal ref string CurrentLangString
@@ -66,32 +112,34 @@ public class InternationalString
         }
     }
 
-    public void ImGuiEdit(ref string DefaultValue, string helpMessage = null)
+    public void ImGuiEdit(ref string DefaultValue, string helpMessage = null, bool multiline = false)
     {
+        Normalize();
+        DefaultValue ??= string.Empty;
         if(ImGui.BeginCombo($"##{guid}", Get(DefaultValue)))
         {
             ImGuiEx.LineCentered($"line{guid}", delegate
             {
                 ImGuiEx.Text("International string".Loc());
             });
-            EditLangSpecificString(ClientLanguage.English, ref En);
+            EditLangSpecificString(ClientLanguage.English, ref En, multiline);
             ImGuiEx.DragDropRepopulateClass("RepopIStr", En, x => En = x);
-            EditLangSpecificString(ClientLanguage.Japanese, ref Jp);
+            EditLangSpecificString(ClientLanguage.Japanese, ref Jp, multiline);
             ImGuiEx.DragDropRepopulateClass("RepopIStr", Jp, x => Jp = x);
-            EditLangSpecificString(ClientLanguage.French, ref Fr);
+            EditLangSpecificString(ClientLanguage.French, ref Fr, multiline);
             ImGuiEx.DragDropRepopulateClass("RepopIStr", Fr, x => Fr = x);
-            EditLangSpecificString(ClientLanguage.German, ref De);
+            EditLangSpecificString(ClientLanguage.German, ref De, multiline);
             ImGuiEx.DragDropRepopulateClass("RepopIStr", De, x => De = x);
             if(!Svc.Data.Language.EqualsAny(ClientLanguage.English, ClientLanguage.Japanese, ClientLanguage.German, ClientLanguage.French))
             {
-                EditLangSpecificString(Svc.Data.Language, ref Other);
+                EditLangSpecificString(Svc.Data.Language, ref Other, multiline);
                 ImGuiEx.DragDropRepopulateClass("RepopIStr", Other, x => Other = x);
             }
             else
             {
                 if(Other != "")
                 {
-                    EditLangSpecificString((ClientLanguage)(-1), ref Other);
+                    EditLangSpecificString((ClientLanguage)(-1), ref Other, multiline);
                 }
             }
 
@@ -116,13 +164,61 @@ public class InternationalString
         }
     }
 
+    public void ImGuiEditNoDefault(string helpMessage = null, bool multiline = false)
+    {
+        Normalize();
+        if(ImGui.BeginCombo($"##{guid}", Get()))
+        {
+            ImGuiEx.LineCentered($"line{guid}", delegate
+            {
+                ImGuiEx.Text("International string".Loc());
+            });
+            EditLangSpecificString(ClientLanguage.English, ref En, multiline);
+            ImGuiEx.DragDropRepopulateClass("RepopIStr", En, x => En = x);
+            ImGuiEx.HelpMarker("This will be default value", ImGuiColors.DalamudOrange, FontAwesomeIcon.Globe.ToIconString());
+            EditLangSpecificString(ClientLanguage.Japanese, ref Jp, multiline);
+            ImGuiEx.DragDropRepopulateClass("RepopIStr", Jp, x => Jp = x);
+            EditLangSpecificString(ClientLanguage.French, ref Fr, multiline);
+            ImGuiEx.DragDropRepopulateClass("RepopIStr", Fr, x => Fr = x);
+            EditLangSpecificString(ClientLanguage.German, ref De, multiline);
+            ImGuiEx.DragDropRepopulateClass("RepopIStr", De, x => De = x);
+            if(!Svc.Data.Language.EqualsAny(ClientLanguage.English, ClientLanguage.Japanese, ClientLanguage.German, ClientLanguage.French))
+            {
+                EditLangSpecificString(Svc.Data.Language, ref Other, multiline);
+                ImGuiEx.DragDropRepopulateClass("RepopIStr", Other, x => Other = x);
+            }
+            else
+            {
+                if(Other != "")
+                {
+                    EditLangSpecificString((ClientLanguage)(-1), ref Other, multiline);
+                }
+            }
+            ImGui.EndCombo();
+        }
+        if(ImGui.IsItemHovered())
+        {
+            ImGui.BeginTooltip();
+            if(!helpMessage.IsNullOrEmpty())
+            {
+                ImGuiEx.Text(helpMessage + "\n");
+            }
+            ImGuiEx.Text(ImGuiColors.DalamudGrey, "International string\nFor your current language value is:".Loc());
+            ImGuiEx.Text(Get());
+            ImGui.EndTooltip();
+
+        }
+    }
+
     public bool IsEmpty()
     {
+        Normalize();
         return En.IsNullOrEmpty() && Jp.IsNullOrEmpty() && De.IsNullOrEmpty() && Fr.IsNullOrEmpty() && Other.IsNullOrEmpty();
     }
 
     public ref string GetRefString(ClientLanguage language)
     {
+        Normalize();
         if(language == ClientLanguage.English) return ref En;
         else if(language == ClientLanguage.Japanese) return ref Jp;
         else if(language == ClientLanguage.German) return ref De;
@@ -130,8 +226,9 @@ public class InternationalString
         else return ref Other;
     }
 
-    private void EditLangSpecificString(ClientLanguage language, ref string str)
+    private void EditLangSpecificString(ClientLanguage language, ref string str, bool multiline)
     {
+        str ??= string.Empty;
         var col = false;
         if(str == string.Empty)
         {
@@ -146,7 +243,14 @@ public class InternationalString
         ImGuiUtils.SizedText($"{language.ToString().Loc()}:", 100);
         ImGui.SameLine();
         ImGui.SetNextItemWidth(300f);
-        ImGui.InputText($"##{guid}{language}", ref str, 2000);
+        if(multiline)
+        {
+            ImGuiEx.InputTextMultilineExpanding($"##{guid}{language}", ref str, 2000);
+        }
+        else
+        {
+            ImGui.InputText($"##{guid}{language}", ref str, 2000);
+        }
         if(col)
         {
             ImGui.PopStyleColor();

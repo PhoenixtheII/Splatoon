@@ -1,13 +1,16 @@
 ﻿#nullable enable
 using Dalamud.Game;
+using Dalamud.Game.ClientState.Objects.SubKinds;
 using Dalamud.Interface.Colors;
 using ECommons;
 using ECommons.Configuration;
+using ECommons.GameFunctions.VirtualTableClassifier;
 using ECommons.Hooks;
 using ECommons.Hooks.ActionEffectTypes;
 using ECommons.LanguageHelpers;
 using ECommons.Throttlers;
 using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Game.Object;
 using FFXIVClientStructs.FFXIV.Common.Configuration;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Newtonsoft.Json;
@@ -15,10 +18,15 @@ using Reloaded.Hooks.Definitions.Structs;
 using Splatoon.Gui.Scripting;
 using Splatoon.Memory;
 using System.Diagnostics.CodeAnalysis;
+using System.Windows.Forms;
 using static Dalamud.Interface.Utility.Raii.ImRaii;
 
-
 namespace Splatoon.SplatoonScripting;
+
+public abstract class SplatoonScript<T> : SplatoonScript where T : new()
+{
+    public T C => Controller.GetConfig<T>();
+}
 
 public abstract class SplatoonScript
 {
@@ -26,6 +34,11 @@ public abstract class SplatoonScript
     {
         Controller = new(this);
     }
+
+    /// <summary>
+    /// Provides access to player with possibility to override it in duty replay
+    /// </summary>
+    public IPlayerCharacter BasePlayer => Splatoon.BasePlayer;
 
     /// <summary>
     /// Provides per-script throttlers on demand
@@ -114,9 +127,9 @@ public abstract class SplatoonScript
     /// Will be called on receiving object effect. This method will only be called if a script is enabled.
     /// </summary>
     /// <param name="target">Targeted object's ID</param>
-    /// <param name="data1">First parameter of object effect.</param>
-    /// <param name="data2">Second parameter of object effect.</param>
-    public virtual void OnObjectEffect(uint target, ushort data1, ushort data2) { }
+    /// <param name="entityId">First parameter of object effect.</param>
+    /// <param name="actionId">Second parameter of object effect.</param>
+    public virtual void OnObjectEffect(uint target, uint entityId, uint actionId) { }
 
     /// <summary>
     /// Will be called when a tether created between two game objects. This method will only be called if a script is enabled.
@@ -169,6 +182,11 @@ public abstract class SplatoonScript
     /// </summary>
     /// <param name="category">Director update category</param>
     public virtual void OnDirectorUpdate(DirectorUpdateCategory category) { }
+
+    /// <summary>
+    /// Will be called when a duty director update is happening, for example, joining, restarting, or wiping in duty. 
+    /// </summary>
+    public virtual void OnDirectorUpdate(nint directorPtr, uint targetId, DirectorUpdateCategory a3, uint a4, uint a5, int a6, int a7, int a8, int a9) { }
 
     /// <summary>
     /// Will be called after object creation.
@@ -278,7 +296,7 @@ public abstract class SplatoonScript
                 var newKey = InternalData.GetFreeConfigurationKey();
                 var newNamePref = "New configuration".Loc();
                 var newName = newNamePref;
-                int i = 2;
+                var i = 2;
                 var dict = P.Config.ScriptConfigurationNames.GetOrCreate(InternalData.FullName);
                 while(dict.ContainsValue(newName))
                 {
@@ -290,12 +308,15 @@ public abstract class SplatoonScript
             ImGui.SameLine();
             if(ImGuiEx.IconButtonWithText(FontAwesomeIcon.Paste, "Paste from clipboard".Loc()))
             {
+                string? paste = null;
+                ExportedScriptConfiguration? importedConfiguration = null;
                 try
                 {
-                    foreach(var x in Paste()!.Split("\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    paste = Paste();
+                    foreach(var x in paste!.Split("\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                     {
-                        var m = JsonConvert.DeserializeObject<ExportedScriptConfiguration>(x) ?? throw new NullReferenceException();
-                        if(!ApplyExportedConfiguration(m, out var error))
+                        importedConfiguration = JsonConvert.DeserializeObject<ExportedScriptConfiguration>(x) ?? throw new NullReferenceException();
+                        if(!ApplyExportedConfiguration(importedConfiguration, out var error))
                         {
                             Notify.Error(error);
                         }
@@ -306,6 +327,22 @@ public abstract class SplatoonScript
                     e.Log();
                     Notify.Error(e.Message);
                 }
+                PluginLog.Debug($"== Import Log: ==");
+                try
+                {
+                    PluginLog.Debug($"Paste dump:\n{paste}");
+                }
+                catch(Exception ex) { ex.LogDebug(); }
+                try
+                {
+                    PluginLog.Debug($"Imported configuration's configuration:\n{importedConfiguration.Configuration.ToHexString()}");
+                }
+                catch(Exception ex) { ex.LogDebug(); }
+                try
+                {
+                    PluginLog.Debug($"Imported configuration's overrides:\n{importedConfiguration.Overrides.ToHexString()}");
+                }
+                catch(Exception ex) { ex.LogDebug(); }
             }
             ImGui.SameLine();
             if(ImGuiEx.IconButtonWithText(FontAwesomeIcon.Copy, "Copy selected configurations"))
@@ -323,7 +360,7 @@ public abstract class SplatoonScript
 
             ImGui.TableNextRow();
             ImGui.TableNextColumn();
-            ImGuiEx.TextV(current == "" ? ImGuiColors.ParsedGreen : null, P.Config.DefaultScriptConfigurationNames.SafeSelect(this.InternalData.FullName, "Default Configuration").Loc());
+            ImGuiEx.TextV(current == "" ? ImGuiColors.ParsedGreen : null, P.Config.DefaultScriptConfigurationNames.SafeSelect(InternalData.FullName, "Default Configuration").Loc());
             if(ImGuiEx.HoveredAndClicked("This is the default configuration which can not be removed. Click to load/reload it.".Loc()))
             {
                 ApplyDefaultConfiguration();
@@ -369,7 +406,7 @@ public abstract class SplatoonScript
 
             ImGui.TableNextColumn();
             {
-                ref var export = ref Ref<bool>.Get($"{this.InternalData.FullName}_DefaultConfiguration");
+                ref var export = ref Ref<bool>.Get($"{InternalData.FullName}_DefaultConfiguration");
                 ImGuiEx.Checkbox(FontAwesomeIcon.FileExport, null, null, null, null, "##exportScrptConf", ref export);
                 if(MassExport != null && export)
                 {
@@ -444,7 +481,7 @@ public abstract class SplatoonScript
                         });
                     }
                     ImGui.TableNextColumn();
-                    ref var export = ref Ref<bool>.Get($"{this.InternalData.FullName}_{confKey}");
+                    ref var export = ref Ref<bool>.Get($"{InternalData.FullName}_{confKey}");
                     ImGuiEx.Checkbox(FontAwesomeIcon.FileExport, null, null, null, null, "##exportScrptConf", ref export);
                     if(MassExport != null && export)
                     {
@@ -476,7 +513,7 @@ public abstract class SplatoonScript
                     confList = [];
                 }
                 var m = GetExportedConfiguration(confKey)?.JSONClone() ?? throw new NullReferenceException();
-                var name = $"Copy of {confList.SafeSelect(confKey) ?? P.Config.DefaultScriptConfigurationNames.SafeSelect(this.InternalData.FullName, "Default Configuration").Loc()}";
+                var name = $"Copy of {confList.SafeSelect(confKey) ?? P.Config.DefaultScriptConfigurationNames.SafeSelect(InternalData.FullName, "Default Configuration").Loc()}";
                 var name2 = name;
                 var i = 1;
                 while(confList.ContainsValue(name2))
@@ -574,9 +611,9 @@ public abstract class SplatoonScript
             return false;
         }
 
-        var newNamePref = configuration.ConfigurationName.IsNullOrEmpty()?"Imported configuration".Loc():configuration.ConfigurationName;
+        var newNamePref = configuration.ConfigurationName.IsNullOrEmpty() ? "Imported configuration".Loc() : configuration.ConfigurationName;
         var newName = newNamePref;
-        int i = 2;
+        var i = 2;
         var dict = P.Config.ScriptConfigurationNames.GetOrCreate(InternalData.FullName);
         while(dict.ContainsValue(newName))
         {
@@ -619,6 +656,9 @@ public abstract class SplatoonScript
         P.Config.ScriptConfigurationNames.GetOrCreate(InternalData.FullName)[newKey] = configuration.ConfigurationName;
         error = null;
         return true;
+
+        Treasure t;
+        
     }
 
     internal bool TryGetAvailableConfigurations([NotNullWhen(true)] out Dictionary<string, string>? confList)
@@ -671,40 +711,7 @@ public abstract class SplatoonScript
         try
         {
             ImGuiEx.TextWrapped(ImGuiColors.DalamudRed, $"Non-restricted editing access. Any incorrectly performed changes may cause script to stop working completely. Use reset function if it happens. \n- In general, only edit color, thickness, text, size. \n- If script has it's own color settings, they will be prioritized.\n- Not all script will take whatever you edit here into account.".Loc());
-            if(ImGuiEx.IconButtonWithText(FontAwesomeIcon.Copy, "Export customized settings to clipboard".Loc()))
-            {
-                GenericHelpers.Copy(JsonConvert.SerializeObject(InternalData.Overrides, new JsonSerializerSettings() { DefaultValueHandling = DefaultValueHandling.Populate }));
-                //Notify.Success("Copied to clipboard".Loc());
-            }
-            ImGui.SameLine();
-            if(ImGuiEx.IconButtonWithText(FontAwesomeIcon.Paste, "Import customized settings from clipboard (hold CTRL+click)".Loc()))
-            {
-                if(ImGui.GetIO().KeyCtrl)
-                {
-                    try
-                    {
-                        var x = JsonConvert.DeserializeObject<OverrideData>(GenericHelpers.Paste()!);
-                        if(x != null)
-                        {
-                            if(ImGui.GetIO().KeyShift || x.Elements.All(z => Controller.GetRegisteredElements().ContainsKey(z.Key)))
-                            {
-                                InternalData.Overrides = x;
-                                Controller.ApplyOverrides();
-                                Notify.Success("Import success");
-                            }
-                            else
-                            {
-                                Notify.Error("Import contains keys that were not registered by script.\nImport blocked.\nTo override, hold CTRL+SHIFT while importing.");
-                            }
-                        }
-                    }
-                    catch(Exception e)
-                    {
-                        e.Log();
-                        Notify.Error(e.Message);
-                    }
-                }
-            }
+            ShowOverridesImportExport();
             ImGui.Checkbox($"Enable unconditional element preview".Loc(), ref InternalData.UnconditionalDraw);
             if(InternalData.UnconditionalDraw)
             {
@@ -768,6 +775,115 @@ public abstract class SplatoonScript
         }
     }
 
+    internal void DrawRegisteredLayouts()
+    {
+        try
+        {
+            ImGuiEx.TextWrapped(ImGuiColors.DalamudRed, $"Non-restricted editing access. Any incorrectly performed changes may cause script to stop working completely. Use reset function if it happens. \n- In general, only edit color, thickness, text, size. \n- If script has it's own color settings, they will be prioritized.\n- Not all script will take whatever you edit here into account.".Loc());
+            ShowOverridesImportExport();
+            ImGui.Checkbox($"Enable unconditional preview".Loc(), ref InternalData.UnconditionalDraw);
+            if(InternalData.UnconditionalDraw)
+            {
+                if(ImGui.Button("Preview draw all".Loc()))
+                {
+                    Controller.GetRegisteredElements().Each(x => InternalData.UnconditionalDrawLayouts.Add(x.Key));
+                }
+                ImGui.SameLine();
+                if(ImGui.Button("Preview draw none".Loc()))
+                {
+                    InternalData.UnconditionalDrawLayouts.Clear();
+                }
+            }
+            foreach(var x in Controller.GetRegisteredLayouts())
+            {
+                ImGui.PushID(x.Value.GUID.ToString());
+                if(InternalData.UnconditionalDraw)
+                {
+                    ImGuiEx.CollectionCheckbox($"Preview draw".Loc(), x.Key, InternalData.UnconditionalDrawLayouts);
+                    ImGui.SameLine();
+                }
+                if(ImGuiEx.IconButtonWithText(FontAwesomeIcon.Copy, "Copy to clipboard".Loc()))
+                {
+                    GenericHelpers.Copy(JsonConvert.SerializeObject(x.Value, new JsonSerializerSettings { DefaultValueHandling = DefaultValueHandling.Ignore }));
+                }
+                ImGui.SameLine();
+                if(ImGuiEx.IconButtonWithText(FontAwesomeIcon.Edit, "Edit".Loc()))
+                {
+                    if(!InternalData.Overrides.Layouts.ContainsKey(x.Key))
+                    {
+                        Notify.Info($"Created override for {x.Key}");
+                        InternalData.Overrides.Layouts[x.Key] = x.Value.JSONClone();
+                    }
+                    S.PinnedLayoutEdit.Open(this, x.Key);
+                }
+                ImGui.SameLine();
+                if(InternalData.Overrides.Layouts.ContainsKey(x.Key))
+                {
+                    ImGuiEx.CollectionCheckbox("Reset".Loc(), x.Key, InternalData.LayoutsResets);
+                }
+                ImGui.SameLine();
+                ImGuiEx.Text($"[{x.Key}] {x.Value.Name}");
+                ImGui.PopID();
+            }
+            if(InternalData.LayoutsResets.Count > 0)
+            {
+                if(ImGuiEx.IconButtonWithText((FontAwesomeIcon)'\uf0e2', "Reset selected elements and reload script".Loc()))
+                {
+                    foreach(var x in InternalData.LayoutsResets)
+                    {
+                        InternalData.Overrides.Layouts.Remove(x);
+                    }
+                    Controller.SaveOverrides();
+                    ScriptingProcessor.ReloadScript(this);
+                }
+            }
+        }
+        catch(Exception e)
+        {
+            e.Log();
+        }
+    }
+
+    void ShowOverridesImportExport()
+    {
+        if(ImGuiEx.IconButtonWithText(FontAwesomeIcon.Copy, "Export customized settings to clipboard (obsolete)".Loc()))
+        {
+            GenericHelpers.Copy(JsonConvert.SerializeObject(InternalData.Overrides, new JsonSerializerSettings() { DefaultValueHandling = DefaultValueHandling.Populate }));
+            //Notify.Success("Copied to clipboard".Loc());
+        }
+        ImGuiEx.Tooltip("This exports both Elements and Layouts. Prefer exporting configuration in Saved configurations tab when possible.");
+        ImGui.SameLine();
+        if(ImGuiEx.IconButtonWithText(FontAwesomeIcon.Paste, "Import customized settings from clipboard (hold CTRL+click)".Loc()))
+        {
+            if(ImGui.GetIO().KeyCtrl)
+            {
+                try
+                {
+                    var x = JsonConvert.DeserializeObject<OverrideData>(GenericHelpers.Paste()!);
+                    if(x != null)
+                    {
+                        if(ImGui.GetIO().KeyShift || (x.Elements.All(z => Controller.GetRegisteredElements().ContainsKey(z.Key)) && x.Layouts.All(z => Controller.GetRegisteredLayouts().ContainsKey(z.Key))))
+                        {
+                            InternalData.Overrides = x;
+                            Controller.ApplyOverrides();
+                            Notify.Success("Import success");
+                            Controller.SaveOverrides();
+                        }
+                        else
+                        {
+                            Notify.Error("Import contains keys that were not registered by script.\nImport blocked.\nTo override, hold CTRL+SHIFT while importing.");
+                        }
+                    }
+                }
+                catch(Exception e)
+                {
+                    e.Log();
+                    Notify.Error(e.Message);
+                }
+            }
+        }
+    }
+
     public bool DoSettingsDraw => GetType().GetMethod(nameof(OnSettingsDraw))?.DeclaringType != typeof(SplatoonScript);
 
     internal bool Enable()
@@ -816,7 +932,7 @@ public abstract class SplatoonScript
         if(TryGetAvailableConfigurations(out var configurations))
         {
             var activeConf = InternalData.CurrentConfigurationKey;
-            var activeConfName = configurations.SafeSelect(activeConf) ?? activeConf.NullWhenEmpty() ?? P.Config.DefaultScriptConfigurationNames.SafeSelect(this.InternalData.FullName, "Default Configuration");
+            var activeConfName = configurations.SafeSelect(activeConf) ?? activeConf.NullWhenEmpty() ?? P.Config.DefaultScriptConfigurationNames.SafeSelect(InternalData.FullName, "Default Configuration");
             if(width == 0)
             {
                 ImGuiEx.SetNextItemFullWidth();
@@ -827,7 +943,7 @@ public abstract class SplatoonScript
             }
             if(ImGui.BeginCombo("##confs", $"{activeConfName}", ImGuiComboFlags.HeightLarge))
             {
-                if(ImGui.Selectable(P.Config.DefaultScriptConfigurationNames.SafeSelect(this.InternalData.FullName, "Default Configuration"), activeConf.IsNullOrEmpty()))
+                if(ImGui.Selectable(P.Config.DefaultScriptConfigurationNames.SafeSelect(InternalData.FullName, "Default Configuration"), activeConf.IsNullOrEmpty()))
                 {
                     ApplyDefaultConfiguration();
                 }

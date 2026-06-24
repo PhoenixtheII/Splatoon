@@ -1,4 +1,5 @@
-﻿using Splatoon.Memory;
+﻿using Splatoon.Gui.Windows;
+using Splatoon.Memory;
 using Splatoon.RenderEngines;
 using System;
 using System.Collections.Generic;
@@ -7,6 +8,7 @@ using System.Text;
 using System.Threading.Tasks;
 
 namespace Splatoon.Services;
+
 public static class S
 {
     public static ThreadPool ThreadPool { get; private set; }
@@ -19,4 +21,8 @@ public static class S
     internal static MapEffectManager MapEffectManager { get; private set; }
     internal static Projection Projection { get; private set; }
     internal static LogHooks LogHooks { get; private set; }
+    internal static SystemLogProcessor SystemLogProcessor { get; private set; }
+    internal static ObjectEffectProcessor ObjectEffectProcessor { get; private set; }
+    internal static PinnedLayoutEdit PinnedLayoutEdit { get; private set; }
+    internal static AliasManager AliasManager { get; private set; }
 }

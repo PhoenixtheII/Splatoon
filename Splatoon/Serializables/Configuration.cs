@@ -112,14 +112,23 @@ internal class Configuration : IEzConfig
     public Vector4 AnimationColor2 = ImGuiEx.Vector4FromRGBA(0x44000064);
     public float ProjectionFillIntensity = 0.2f;
     public List<BlacklistedAction> ProjectionBlacklistedActions = [];
-
+    public HashSet<uint> ProjectionBlacklistedDuties = [];
     public List<string> NoAutoUpdateScript = [];
+
+    public AttentionColorType AttentionColorType = AttentionColorType.Rainbow;
+    public Vector4 AttentionColor1 = EColor.RedBright;
+    public Vector4 AttentionColor2 = EColor.YellowBright;
+    public float AttentionColorCycle = 2f;
+
+    public bool OrderScriptsByZone = true;
+    public uint FilteredTerritoryLayout = 0;
+    public string Alias = "";
 
     public uint ClampFillColorAlpha(uint fillColor)
     {
         var alpha = fillColor >> 24;
         alpha = Math.Clamp(alpha, (uint)ElementMinFillAlpha, (uint)ElementMaxFillAlpha);
-        return fillColor & 0x00FFFFFF | (alpha << 24);
+        return (fillColor & 0x00FFFFFF) | (alpha << 24);
     }
 
     public bool ShouldSerializeLayouts()
@@ -133,9 +142,9 @@ internal class Configuration : IEzConfig
         ZipSemaphore = new SemaphoreSlim(1);
         Svc.PluginInterface.UiBuilder.OpenConfigUi += delegate
         {
-            plugin.ConfigGui.Open = true;
+            plugin.ConfigGui.IsOpen = true;
         };
-        NuiTools.SetState(this.NightmareUIState);
+        NuiTools.SetState(NightmareUIState);
     }
 
     public void Save(bool suppressError = false)
@@ -178,7 +187,7 @@ internal class Configuration : IEzConfig
             {
                 e.LogWarning();
             }
-            void Copy(string source, string target)
+            static void Copy(string source, string target)
             {
                 using var fileStream = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                 using var writer = new FileStream(target, FileMode.Create, FileAccess.ReadWrite, FileShare.None);

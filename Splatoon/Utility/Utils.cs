@@ -5,13 +5,12 @@ using Dalamud.Utility;
 using ECommons;
 using ECommons.ExcelServices;
 using ECommons.GameFunctions;
+using ECommons.Interop;
 using ECommons.LanguageHelpers;
 using ECommons.MathHelpers;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
-using FFXIVClientStructs.FFXIV.Client.Game.UI;
-using FFXIVClientStructs.FFXIV.Client.Graphics.Scene;
-using FFXIVClientStructs.FFXIV.Client.UI.Arrays;
+using FFXIVClientStructs.FFXIV.Common.Lua;
 using Newtonsoft.Json;
 using Splatoon.Memory;
 using Splatoon.RenderEngines;
@@ -23,11 +22,151 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using TerraFX.Interop.Windows;
 using S = Splatoon.Services.S;
+#nullable enable
 
 namespace Splatoon.Utility;
 
 public static unsafe class Utils
 {
+    public static void SetCursorTo(float refX, float refZ, float refY)
+    {
+        if(Utils.WorldToScreen(new Vector3(refX, refZ, refY), out var screenPos) && WindowFunctions.TryFindGameWindow(out var handle))
+        {
+            var point = new POINT() { x = (int)screenPos.X, y = (int)screenPos.Y };
+            //Chat.Print(point.X + "/" + point.Y);
+            if(TerraFX.Interop.Windows.Windows.ClientToScreen(handle, &point))
+            {
+                //Chat.Print(point.X + "/" + point.Y);
+                TerraFX.Interop.Windows.Windows.SetCursorPos(point.x, point.y);
+            }
+        }
+    }
+
+    internal static void Reset()
+    {
+        var phase = Splatoon.P.Phase;
+        Splatoon.P.TerritoryChangedEvent(0);
+        foreach(var x in P.Config.LayoutsL)
+        {
+            x.FreezeInfo = new();
+        }
+        Notify.Success("Reset");
+        if(Splatoon.P.Phase != phase)
+        {
+            Splatoon.P.Phase = phase;
+            Notify.Info($"Returned to phase {phase}");
+        }
+        AttachedInfo.CastInfos.Clear();
+        AttachedInfo.VFXInfos.Clear();
+        AttachedInfo.TetherInfos.Clear();
+        SplatoonScripting.ScriptingProcessor.Scripts.Where(x => x.IsEnabled).Each(x => x.Controller.Reset());
+    }
+
+    /// <summary>
+    /// Returns element from layout by name, or null, if absent. If multiple elements of the same name are present, will return first only.
+    /// </summary>
+    /// <param name="layout"></param>
+    /// <param name="name"></param>
+    /// <returns></returns>
+    public static Element? GetElement(this Layout layout, string name)
+    {
+        return layout.ElementsL.FirstOrDefault(x => x.Name == name);
+    }
+
+    /// <summary>
+    /// Returns element from layout by index, or null, if absent. Does not throws on index out of bounds.
+    /// </summary>
+    /// <param name="layout"></param>
+    /// <param name="index"></param>
+    /// <returns></returns>
+    public static Element? GetElement(this Layout layout, int index)
+    {
+        return layout.ElementsL.SafeSelect(index);
+    }
+
+    public static IEnumerable<Element> GetElements(this Layout layout, string name)
+    {
+        foreach(var x in layout.ElementsL)
+        {
+            if(x.Name == name) yield return x;
+        }
+    }
+
+    /// <summary>
+    /// Disables all elements of layout
+    /// </summary>
+    /// <param name="layout"></param>
+    public static void Hide(this Layout layout)
+    {
+        foreach(var x in layout.ElementsL)
+        {
+            x.Enabled = false;
+        }
+    }
+
+    /// <summary>
+    /// Enables all elements of layout
+    /// </summary>
+    /// <param name="layout"></param>
+    public static void Show(this Layout layout)
+    {
+        foreach(var x in layout.ElementsL)
+        {
+            x.Enabled = true;
+        }
+    }
+
+    public static void SetElementsColor(this Layout v, uint col)
+    {
+        foreach(var x in v.ElementsL)
+        {
+            x.color = col;
+        }
+    }
+
+    public static Vector4 GetAttentionColor()
+    {
+        var cycleSeconds = Math.Max(P.Config.AttentionColorCycle, 0.1f);
+        if(P.Config.AttentionColorType == AttentionColorType.Rainbow)
+        {
+
+            var ms = Environment.TickCount64;
+            var t = ms / 1000d / cycleSeconds;
+            var hue = t % 1f;
+            return HsvToVector4(hue, 1f, 1f);
+        }
+        else if(P.Config.AttentionColorType == AttentionColorType.Gradient)
+        {
+            return GradientColor.Get(P.Config.AttentionColor1, P.Config.AttentionColor2, (int)(cycleSeconds * 500));
+        }
+        else
+        {
+            return P.Config.AttentionColor1;
+        }
+    }
+
+    public static Vector4 HsvToVector4(double h, double s, double v)
+    {
+        double r = 0f, g = 0f, b = 0f;
+        var i = (int)(h * 6f);
+        var f = (h * 6f) - i;
+        var p = v * (1f - s);
+        var q = v * (1f - (f * s));
+        var t = v * (1f - ((1f - f) * s));
+
+        switch(i % 6)
+        {
+            case 0: r = v; g = t; b = p; break;
+            case 1: r = q; g = v; b = p; break;
+            case 2: r = p; g = v; b = t; break;
+            case 3: r = p; g = q; b = v; break;
+            case 4: r = t; g = p; b = v; break;
+            case 5: r = v; g = p; b = q; break;
+        }
+
+        return new Vector4((float)r, (float)g, (float)b, 1f);
+    }
+
     public static GameObject* ResolvePronounBPO(string p)
     {
         var ret = ExtendedPronoun.Resolve(p);
@@ -60,7 +199,7 @@ public static unsafe class Utils
                 if(go is ICharacter chr)
                 {
                     var c = chr.Struct();
-                    for(int i = 0; i < c->Vfx.Tethers.Length; i++)
+                    for(var i = 0; i < c->Vfx.Tethers.Length; i++)
                     {
                         var t = c->Vfx.Tethers[i];
                         if(t.Id != 0)
@@ -80,7 +219,7 @@ public static unsafe class Utils
                 if(x is ICharacter chr)
                 {
                     var c = chr.Struct();
-                    for(int i = 0; i < c->Vfx.Tethers.Length; i++)
+                    for(var i = 0; i < c->Vfx.Tethers.Length; i++)
                     {
                         var t = c->Vfx.Tethers[i];
                         if(t.Id != 0 && t.TargetId == go.GameObjectId)
@@ -109,8 +248,8 @@ public static unsafe class Utils
             if(go != null)
             {
                 var index = (int)element.TargetAlteration - 1100;
-                int i = 0;
-                foreach(var x in Svc.Objects.OfType<IPlayerCharacter>().OrderBy(o => Vector3.DistanceSquared(o.Position, go.Position)))
+                var i = 0;
+                foreach(var x in Svc.Objects.OfType<IPlayerCharacter>().Where(x => !x.IsDead).OrderBy(o => Vector3.DistanceSquared(o.Position, go.Position)))
                 {
                     if(index == i)
                     {
@@ -127,8 +266,8 @@ public static unsafe class Utils
             if(go != null)
             {
                 var index = (int)element.TargetAlteration - 2100;
-                int i = 0;
-                foreach(var x in Svc.Objects.OfType<IPlayerCharacter>().OrderByDescending(o => Vector3.DistanceSquared(o.Position, go.Position)))
+                var i = 0;
+                foreach(var x in Svc.Objects.OfType<IPlayerCharacter>().Where(x => !x.IsDead).OrderByDescending(o => Vector3.DistanceSquared(o.Position, go.Position)))
                 {
                     if(index == i)
                     {
@@ -142,15 +281,22 @@ public static unsafe class Utils
         return ret;
     }
 
-    public static List<Vector3> GetFacePositions(Layout layout, Element element, IGameObject go, string placeholder)
+    /// <summary>
+    /// XYZ format
+    /// </summary>
+    /// <param name="layout"></param>
+    /// <param name="go"></param>
+    /// <param name="placeholder"></param>
+    /// <returns></returns>
+    public static List<Vector3> GetFacePositions(Layout layout, IGameObject go, string placeholder)
     {
         if(placeholder.StartsWith("<element:"))
         {
             var details = placeholder[1..^1].Split(":");
-            var list = details.Length == 2 
-                ? Splatoon.CapturedPositions.SafeSelect(layout.GetName())?.SafeSelect(details[1])
+            var list = details.Length == 2
+                ? Splatoon.CapturedPositions.SafeSelect(layout?.GetName())?.SafeSelect(details[1])
                 : Splatoon.CapturedPositions.SafeSelect(details[1])?.SafeSelect(details[2]);
-            return list;
+            return list ?? [];
         }
         if(placeholder.StartsWith("<objectid:"))
         {
@@ -167,7 +313,7 @@ public static unsafe class Utils
                 if(go is ICharacter chr)
                 {
                     var c = chr.Struct();
-                    for(int i = 0; i < c->Vfx.Tethers.Length; i++)
+                    for(var i = 0; i < c->Vfx.Tethers.Length; i++)
                     {
                         var t = c->Vfx.Tethers[i];
                         if(t.Id != 0)
@@ -187,10 +333,10 @@ public static unsafe class Utils
                 if(x is ICharacter chr)
                 {
                     var c = chr.Struct();
-                    for(int i = 0; i < c->Vfx.Tethers.Length; i++)
+                    for(var i = 0; i < c->Vfx.Tethers.Length; i++)
                     {
                         var t = c->Vfx.Tethers[i];
-                        if(t.Id != 0 && t.TargetId == go.GameObjectId)
+                        if(t.Id != 0 && t.TargetId == go?.GameObjectId)
                         {
                             ret.Add(x.Position);
                         }
@@ -204,7 +350,7 @@ public static unsafe class Utils
         {
             return [obj->Position];
         }
-        return null;
+        return [];
     }
 
     public static string GetShortName(this Expansion ex)
@@ -243,7 +389,7 @@ public static unsafe class Utils
         }
     }
 
-    static Dictionary<uint, Expansion> ExpansionCache = [];
+    private static Dictionary<uint, Expansion> ExpansionCache = [];
     public static Expansion DetermineExpansion(uint territoryType)
     {
         if(!ExpansionCache.TryGetValue(territoryType, out var ret))
@@ -253,7 +399,7 @@ public static unsafe class Utils
             if(data != null)
             {
                 var bg = data.Value.Bg.GetText();
-                for(int i = 1; i <= 5; i++)
+                for(var i = 1; i <= 5; i++)
                 {
                     if(bg.StartsWith($"ex{i}/"))
                     {
@@ -266,7 +412,6 @@ public static unsafe class Utils
         }
         return ret;
     }
-
 
     public static ContentCategory DetermineContentCategory(this Layout l)
     {
@@ -289,7 +434,7 @@ public static unsafe class Utils
             return initial;
         }
     }
-    static Dictionary<uint, ContentCategory> ContentCategoryCache = [];
+    private static Dictionary<uint, ContentCategory> ContentCategoryCache = [];
     public static ContentCategory DetermineContentCategory(uint territoryType)
     {
         if(!ContentCategoryCache.TryGetValue(territoryType, out var ret))
@@ -426,15 +571,15 @@ public static unsafe class Utils
     /// <param name="obj"></param>
     /// <param name="e"></param>
     /// <returns>Radians</returns>
-    public static float GetRotationWithOverride(this IGameObject obj, Element e)
+    public static float GetRotationWithOverride(this IGameObject obj, Layout l, Element e)
     {
         if(!e.RotationOverride)
         {
-            if(e.UseCastRotation && obj is IBattleChara b)
+            if(e.UseCastRotation && obj.IsBattleChara(out var b))
             {
-                if(b.IsCasting() && b.CastActionId.EqualsAny(e.refActorCastId))
+                if(b.IsCasting() && b.CastInfo.ActionId.EqualsAny(e.refActorCastId))
                 {
-                    if(S.Projection.LastCast.TryGetValue(obj.ObjectId, out var casts) && casts.TryGetValue(new(ActionType.Action, b.CastActionId), out var packet))
+                    if(S.Projection.LastCast.TryGetValue(obj.ObjectId, out var casts) && casts.TryGetValue(new(ActionType.Action, b.CastInfo.ActionId), out var packet))
                     {
                         return packet.Rotation;
                     }
@@ -465,7 +610,33 @@ public static unsafe class Utils
         {
             return (180f + e.RotationOverrideAddAngle).DegToRad();
         }
-        return (180f - MathHelper.GetRelativeAngle(obj.Position.ToVector2(), e.RotationOverridePoint.ToVector2()) + e.RotationOverrideAddAngle).DegToRad();
+        Vector2 position;
+        if(e.RotationOverrideFaceMode)
+        {
+            var pos = CommonRenderUtils.GetPointsFromPlaceholderList(l, obj, e.RotationOverrideFaceModePlaceholders);
+            if(pos.Count == 0)
+            {
+                position = obj.Position.ToVector2();
+            }
+            else if(pos.Count == 1)
+            {
+                position = pos[0].ToVector2();
+            }
+            else
+            {
+                position = Vector2.Zero;
+                foreach(var x in pos)
+                {
+                    position += x.ToVector2();
+                }
+                position /= pos.Count;
+            }
+        }
+        else
+        {
+            position = e.RotationOverridePoint.ToVector2();
+        }
+        return (180f - MathHelper.GetRelativeAngle(obj.Position.ToVector2(), position) + e.RotationOverrideAddAngle).DegToRad();
     }
 
     public static void Migrate(this Layout l)
@@ -514,28 +685,22 @@ public static unsafe class Utils
 
     public static byte[] BrotliCompress(byte[] bytes)
     {
-        using(var memoryStream = new MemoryStream())
+        using var memoryStream = new MemoryStream();
+        using(var brotliStream = new BrotliStream(memoryStream, CompressionLevel.SmallestSize))
         {
-            using(var brotliStream = new BrotliStream(memoryStream, CompressionLevel.SmallestSize))
-            {
-                brotliStream.Write(bytes, 0, bytes.Length);
-            }
-            return memoryStream.ToArray();
+            brotliStream.Write(bytes, 0, bytes.Length);
         }
+        return memoryStream.ToArray();
     }
     public static byte[] BrotliDecompress(byte[] bytes)
     {
-        using(var memoryStream = new MemoryStream(bytes))
+        using var memoryStream = new MemoryStream(bytes);
+        using var outputStream = new MemoryStream();
+        using(var decompressStream = new BrotliStream(memoryStream, CompressionMode.Decompress))
         {
-            using(var outputStream = new MemoryStream())
-            {
-                using(var decompressStream = new BrotliStream(memoryStream, CompressionMode.Decompress))
-                {
-                    decompressStream.CopyTo(outputStream);
-                }
-                return outputStream.ToArray();
-            }
+            decompressStream.CopyTo(outputStream);
         }
+        return outputStream.ToArray();
     }
 
     public static string GetScriptConfigurationName(string scriptFullName, string configKey)
@@ -622,7 +787,7 @@ public static unsafe class Utils
 
     public static bool IsCastInRange(this IBattleChara c, float min, float max)
     {
-        if(c.CurrentCastTime.InRange(min, max))
+        if(c.CastInfo.CurrentCastTime.InRange(min, max))
         {
             return true;
         }
@@ -663,7 +828,7 @@ public static unsafe class Utils
                     }
                     P.Config.LayoutsL.Add(l);
                     CGui.ScrollTo = l;
-                    if(!silent) Notify.Success($"Layout version 2\n{l.GetName()}");
+                    if(!silent) Notify.Success($"Layout version 2\n{l.GetDisplayName()}");
                     layouts.Add(l);
                 }
                 else
@@ -696,7 +861,7 @@ public static unsafe class Utils
         if(import.Contains('~'))
         {
             var name = import.Split('~')[0];
-            var json = import.Substring(name.Length + 1);
+            var json = import[(name.Length + 1)..];
             try
             {
                 json = Encoding.UTF8.GetString(Convert.FromBase64String(json));
@@ -753,7 +918,7 @@ public static unsafe class Utils
                 }
                 Layout l = new()
                 {
-                    ZoneLockH = [Svc.ClientState.TerritoryType],
+                    ZoneLockH = [(ushort)Svc.ClientState.TerritoryType],
                     Name = "Legacy preset: " + lp.Name
                 };
                 if(lp.A != null && lp.A.Active) AddLegacyElement(l, "A", lp.A.ToElement("A", 0xff00ff00));
@@ -772,7 +937,7 @@ public static unsafe class Utils
     public static void ExportToClipboard(this Layout l)
     {
         ImGui.SetClipboardText(l.Serialize());
-        Notify.Success($"{l.GetName()} copied to clipboard.");
+        Notify.Success($"{l.GetDisplayName()} copied to clipboard.");
     }
 
     public static string Serialize(this Layout l)
@@ -788,7 +953,21 @@ public static unsafe class Utils
 
     public static string Serialize(this Element l)
     {
-        return "~Ev2~" + JsonConvert.SerializeObject(l, Formatting.None, new JsonSerializerSettings { DefaultValueHandling = DefaultValueHandling.Ignore });
+        return JsonConvert.SerializeObject(l, Formatting.None, new JsonSerializerSettings { DefaultValueHandling = DefaultValueHandling.Ignore });
+    }
+
+    public static string GetDisplayName(this Layout l)
+    {
+        return $"{(l.Nodraw ? "Ø" : "")}{l.GetName()}";
+    }
+
+    public static bool ShouldSkipDraw(this Element e, Layout l)
+    {
+        if(l != null)
+        {
+            return l.Nodraw || e.Nodraw;
+        }
+        return e.Nodraw;
     }
 
     public static string GetName(this Layout l)
@@ -811,13 +990,14 @@ public static unsafe class Utils
         }
     }
 
-    public static string GetName(this Element e)
+    public static string GetName(this Element e, Layout owner = null)
     {
         if(e.InternationalName.Get(e.Name).IsNullOrEmpty())
         {
-            if(P.Config.LayoutsL.TryGetFirst(x => x.GetElementsWithSubconfiguration().Contains(e), out var l))
+            owner ??= P.Config.LayoutsL.FirstOrDefault(x => x.GetElementsWithSubconfiguration().Contains(e));
+            if(owner != null)
             {
-                var index = l.GetElementsWithSubconfiguration().IndexOf(e);
+                var index = owner.GetElementsWithSubconfiguration().IndexOf(e);
                 if(index >= 0)
                 {
                     return $"Unnamed element {index}";
@@ -898,15 +1078,13 @@ public static unsafe class Utils
     public static string Compress(this string s)
     {
         var bytes = Encoding.Unicode.GetBytes(s);
-        using(var msi = new MemoryStream(bytes))
-        using(var mso = new MemoryStream())
+        using var msi = new MemoryStream(bytes);
+        using var mso = new MemoryStream();
+        using(var gs = new GZipStream(mso, CompressionLevel.Optimal))
         {
-            using(var gs = new GZipStream(mso, CompressionLevel.Optimal))
-            {
-                msi.CopyTo(gs);
-            }
-            return Convert.ToBase64String(mso.ToArray()).Replace('+', '-').Replace('/', '_');
+            msi.CopyTo(gs);
         }
+        return Convert.ToBase64String(mso.ToArray()).Replace('+', '-').Replace('/', '_');
     }
 
     public static string ToBase64UrlSafe(this string s)
@@ -922,15 +1100,13 @@ public static unsafe class Utils
     public static string Decompress(this string s)
     {
         var bytes = Convert.FromBase64String(s.Replace('-', '+').Replace('_', '/'));
-        using(var msi = new MemoryStream(bytes))
-        using(var mso = new MemoryStream())
+        using var msi = new MemoryStream(bytes);
+        using var mso = new MemoryStream();
+        using(var gs = new GZipStream(msi, CompressionMode.Decompress))
         {
-            using(var gs = new GZipStream(msi, CompressionMode.Decompress))
-            {
-                gs.CopyTo(mso);
-            }
-            return Encoding.Unicode.GetString(mso.ToArray());
+            gs.CopyTo(mso);
         }
+        return Encoding.Unicode.GetString(mso.ToArray());
     }
 
     //because Dalamud changed Y and Z in actor positions I have to do emulate old behavior to not break old presets
@@ -984,7 +1160,7 @@ public static unsafe class Utils
     }
     public static float AngleBetweenVectors(float x1, float y1, float x2, float y2, float x3, float y3, float x4, float y4)
     {
-        return MathF.Acos(((x2 - x1) * (x4 - x3) + (y2 - y1) * (y4 - y3)) /
+        return MathF.Acos((((x2 - x1) * (x4 - x3)) + ((y2 - y1) * (y4 - y3))) /
             (MathF.Sqrt(Square(x2 - x1) + Square(y2 - y1)) * MathF.Sqrt(Square(x4 - x3) + Square(y4 - y3))));
     }
 
@@ -998,8 +1174,8 @@ public static unsafe class Utils
             var angleB = MathF.Atan2(b.Y, b.X);
             if(angleA == angleB)
             {
-                var radiusA = MathF.Sqrt(a.X * a.X + a.Y * a.Y);
-                var radiusB = MathF.Sqrt(b.X * b.X + b.Y * b.Y);
+                var radiusA = MathF.Sqrt((a.X * a.X) + (a.Y * a.Y));
+                var radiusB = MathF.Sqrt((b.X * b.X) + (b.Y * b.Y));
                 return radiusA > radiusB ? 1 : -1;
             }
             return angleA > angleB ? 1 : -1;
@@ -1034,8 +1210,8 @@ public static unsafe class Utils
         point -= origin;
 
         // rotate point
-        var xnew = point.X * c - point.Y * s;
-        var ynew = point.X * s + point.Y * c;
+        var xnew = (point.X * c) - (point.Y * s);
+        var ynew = (point.X * s) + (point.Y * c);
         point.X = xnew;
         point.Y = ynew;
 
@@ -1063,8 +1239,8 @@ public static unsafe class Utils
         p.Y -= cy;
 
         // rotate point
-        var xnew = p.X * c - p.Y * s;
-        var ynew = p.X * s + p.Y * c;
+        var xnew = (p.X * c) - (p.Y * s);
+        var ynew = (p.X * s) + (p.Y * c);
 
         // translate point back:
         p.X = xnew + cx;
@@ -1151,13 +1327,13 @@ public static unsafe class Utils
     public static void PerpOffset(Vector2 a, Vector2 b, float position, float offset, out Vector2 c, out Vector2 d)
     {
         //p3 is located at the x or y delta * position + p1x or p1y original.
-        var p3 = new Vector2((b.X - a.X) * position + a.X, (b.Y - a.Y) * position + a.Y);
+        var p3 = new Vector2(((b.X - a.X) * position) + a.X, ((b.Y - a.Y) * position) + a.Y);
 
         //returns an angle in radians between p1 and p2 + 1.5708 (90degress).
         var angleRadians = MathF.Atan2(a.Y - b.Y, a.X - b.X) + 1.5708f;
 
         //locates p4 at the given angle and distance from p3.
-        var p4 = new Vector2(p3.X + MathF.Cos(angleRadians) * offset, p3.Y + MathF.Sin(angleRadians) * offset);
+        var p4 = new Vector2(p3.X + (MathF.Cos(angleRadians) * offset), p3.Y + (MathF.Sin(angleRadians) * offset));
 
         //send out the calculated points
         c = p3;

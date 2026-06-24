@@ -3,6 +3,7 @@ using Dalamud.Hooking;
 using ECommons.DalamudServices.Legacy;
 using ECommons.ExcelServices;
 using ECommons.GameFunctions;
+using ECommons.GameFunctions.VirtualTableClassifier;
 using ECommons.GameHelpers;
 using ECommons.GameHelpers.LegacyPlayer;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
@@ -14,7 +15,6 @@ using Splatoon.SplatoonScripting;
 using Splatoon.Structures;
 
 namespace Splatoon.Memory;
-
 
 #nullable enable
 public static unsafe class AttachedInfo
@@ -35,7 +35,7 @@ public static unsafe class AttachedInfo
     {
         Safe(delegate
         {
-            GameObject_ctor_hook = Svc.Hook.HookFromAddress<GameObject_ctor>(Svc.SigScanner.ScanText("48 8D 05 ?? ?? ?? ?? C7 81 ?? ?? ?? ?? ?? ?? ?? ?? 48 89 01 48 8B C1 C3"), GameObject_ctor_detour);
+            GameObject_ctor_hook = Svc.Hook.HookFromAddress<GameObject_ctor>(Svc.SigScanner.ScanText("48 8D 05 ?? ?? ?? ?? 48 89 01 33 C0 48 89 41 10 48 89 41 18 89 81 ?? ?? ?? ?? 48 89 81"), GameObject_ctor_detour);
             GameObject_ctor_hook.Enable();
         });
         Safe(delegate
@@ -46,7 +46,6 @@ public static unsafe class AttachedInfo
         });
         Svc.Framework.Update += Tick;
     }
-
 
     internal static void Dispose()
     {
@@ -87,14 +86,14 @@ public static unsafe class AttachedInfo
                     var text = $"VFX {vfxPath} spawned on {targetText} npc id={c.NameId}, model id={c.Struct()->ModelContainer.ModelCharaId}, name npc id={c.NameId}, position={c.Position}, name={c.Name}";
                     P.ChatMessageQueue.Enqueue(text);
                     if(P.Config.Logging) Logger.Log(text);
-                    if(c is IBattleNpc) P.LogWindow.Log(text);
+                    if(c.IsBattleNpc()) P.LogWindow.Log(text);
                 }
                 else
                 {
                     var text = $"VFX {vfxPath} spawned on {obj.DataId} npc id={obj.Struct()->GetNameId()}, position={obj.Position}";
                     P.ChatMessageQueue.Enqueue(text);
                     if(P.Config.Logging) Logger.Log(text);
-                    if(obj is IBattleNpc) P.LogWindow.Log(text);
+                    if(obj.IsBattleNpc()) P.LogWindow.Log(text);
                 }
             }
         }
@@ -152,7 +151,7 @@ public static unsafe class AttachedInfo
     {
         foreach(var x in Svc.Objects)
         {
-            if(x is IBattleChara b)
+            if(x.IsBattleChara(out var b))
             {
                 bool isCasting;
                 try
@@ -169,23 +168,23 @@ public static unsafe class AttachedInfo
                 {
                     if(!Casters.Contains(b.Address))
                     {
-                        CastInfos[b.Address] = new(b.CastActionId, Environment.TickCount64 - (long)(b.CurrentCastTime * 1000));
+                        CastInfos[b.Address] = new(b.CastInfo.ActionId, Environment.TickCount64 - (long)(b.CastInfo.CurrentCastTime * 1000));
                         Casters.Add(b.Address);
                         string text;
                         if(P.Config.LogPosition)
                         {
-                            text = $"{b.Name} ({x.Position}) starts casting {b.CastActionId} ({b.NameId}>{b.CastActionId})";
+                            text = $"{b.Name} ({x.Position}) starts casting {b.CastInfo.ActionId} ({b.NameId}>{b.CastInfo.ActionId})";
                         }
                         else
                         {
-                            text = $"{b.Name} starts casting {b.CastActionId} ({b.NameId}>{b.CastActionId})";
+                            text = $"{b.Name} starts casting {b.CastInfo.ActionId} ({b.NameId}>{b.CastInfo.ActionId})";
                         }
-                        ScriptingProcessor.OnStartingCast(b.EntityId, b.CastActionId);
+                        ScriptingProcessor.OnStartingCast(b.EntityId, b.CastInfo.ActionId);
                         P.ChatMessageQueue.Enqueue(text);
                         if(P.Config.Logging)
                         {
                             Logger.Log(text);
-                            if(b is IBattleNpc) P.LogWindow.Log(text);
+                            if(b.IsBattleNpc()) P.LogWindow.Log(text);
                         }
                     }
                 }

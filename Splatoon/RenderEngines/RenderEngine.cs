@@ -9,6 +9,7 @@ using System.Text;
 using System.Threading.Tasks;
 
 namespace Splatoon.RenderEngines;
+
 public abstract class RenderEngine : IDisposable
 {
     internal Exception LoadError { get; set; } = null;
@@ -31,12 +32,12 @@ public abstract class RenderEngine : IDisposable
 
     internal void AddCapturedObject(Layout l, Element e, Vector3 pos)
     {
-        CapturedPositions.GetOrCreate(l.GetName()).GetOrCreate(e.GetName()).Add(pos);
+        CapturedPositions.GetOrCreate(l.GetName()).GetOrCreate(e.GetName(l)).Add(pos);
     }
 
     internal void AddCapturedObject(Layout l, Element e, IGameObject pos)
     {
-        CapturedObjectPositions.GetOrCreate(l.GetName()).GetOrCreate(e.GetName()).Add(pos);
+        CapturedObjectPositions.GetOrCreate(l.GetName()).GetOrCreate(e.GetName(l)).Add(pos);
     }
 
     internal void StoreDisplayObjects()

@@ -1,6 +1,7 @@
 ﻿using Dalamud.Game.ClientState.Objects.Types;
 using ECommons.Configuration;
 using ECommons.GameFunctions;
+using ECommons.GameFunctions.VirtualTableClassifier;
 using ECommons.MathHelpers;
 using ECommons.ObjectLifeTracker;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
@@ -19,6 +20,7 @@ using static FFXIVClientStructs.FFXIV.Component.GUI.AtkTimer.Delegates;
 using static Splatoon.RenderEngines.ImGuiLegacy.ImGuiLegacyDisplayObjects;
 
 namespace Splatoon.RenderEngines.ImGuiLegacy;
+
 internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
 {
     internal override RenderEngineKind RenderEngineKind { get; } = RenderEngineKind.ImGui_Legacy;
@@ -56,10 +58,13 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
         var radius = element.radius;
         if(element.type == 0)
         {
-            if(layout == null || !layout.UseDistanceLimit || LayoutUtils.CheckDistanceCondition(layout, element.refX, element.refY, element.refZ))
+            foreach(var x in CommonRenderUtils.ProcessFixedPositionShape(element, layout))
             {
-                ret = true;
-                DrawCircle(layout, element, element.refX, element.refY, element.refZ, radius, 0f);
+                if(layout == null || !layout.UseDistanceLimit || LayoutUtils.CheckDistanceCondition(layout, x.refX, x.refY, x.refZ))
+                {
+                    ret = true;
+                    DrawCircle(layout, element, x.refX, x.refY, x.refZ, radius, 0f);
+                }
             }
         }
         else if(element.type == 1 || element.type == 3 || element.type == 4)
@@ -71,12 +76,12 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
                 if(element.type == 1)
                 {
                     var pointPos = Utils.GetPlayerPositionXZY();
-                    DrawCircle(layout, element, pointPos.X, pointPos.Y, pointPos.Z, radius, element.includeRotation ? BasePlayer.GetRotationWithOverride(element) : 0f,
+                    DrawCircle(layout, element, pointPos.X, pointPos.Y, pointPos.Z, radius, element.includeRotation ? BasePlayer.GetRotationWithOverride(layout, element) : 0f,
                         element.overlayPlaceholders ? BasePlayer : null);
                 }
                 else if(element.type == 3)
                 {
-                    AddRotatedLine(layout, Utils.GetPlayerPositionXZY(), BasePlayer.GetRotationWithOverride(element), element, radius, 0f);
+                    AddRotatedLine(layout, Utils.GetPlayerPositionXZY(), BasePlayer.GetRotationWithOverride(layout, element), element, radius, 0f);
                     //Svc.Chat.Print(Svc.ClientState.LocalPlayer.Rotation.ToString());
                 }
                 else if(element.type == 4)
@@ -85,14 +90,14 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
                     {
                         for(var x = element.coneAngleMin; x < element.coneAngleMax; x += GetFillStepCone(element.FillStep))
                         {
-                            AddConeLine(Utils.GetPlayerPositionXZY(), BasePlayer.GetRotationWithOverride(element), (BasePlayer.GetRotationWithOverride(element).RadiansToDegrees() - x.Float()).DegreesToRadians(), element, radius, x == element.coneAngleMin ? 1f : element.fillIntensity ?? Utils.DefaultFillIntensity, false);
+                            AddConeLine(Utils.GetPlayerPositionXZY(), BasePlayer.GetRotationWithOverride(layout, element), (BasePlayer.GetRotationWithOverride(layout, element).RadiansToDegrees() - x.Float()).DegreesToRadians(), element, radius, x == element.coneAngleMin ? 1f : element.fillIntensity ?? Utils.DefaultFillIntensity, false, layout);
                         }
-                        AddConeLine(Utils.GetPlayerPositionXZY(), BasePlayer.GetRotationWithOverride(element), (BasePlayer.GetRotationWithOverride(element).RadiansToDegrees() - element.coneAngleMax.Float()).DegreesToRadians(), element, radius, 1f, true);
+                        AddConeLine(Utils.GetPlayerPositionXZY(), BasePlayer.GetRotationWithOverride(layout, element), (BasePlayer.GetRotationWithOverride(layout, element).RadiansToDegrees() - element.coneAngleMax.Float()).DegreesToRadians(), element, radius, 1f, true, layout);
                     }
                 }
             }
             else if(element.refActorType == 2 && Svc.Targets.Target != null
-                && Svc.Targets.Target is IBattleNpc && LayoutUtils.CheckCharacterAttributes(element, Svc.Targets.Target, true))
+                && Svc.Targets.Target.IsBattleNpc() && LayoutUtils.CheckCharacterAttributes(element, Svc.Targets.Target, true))
             {
                 if(layout == null || !layout.UseDistanceLimit || LayoutUtils.CheckDistanceCondition(layout, Svc.Targets.Target.GetPositionXZY()))
                 {
@@ -101,26 +106,26 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
                     if(element.type == 1)
                     {
                         DrawCircle(layout, element, Svc.Targets.Target.GetPositionXZY().X, Svc.Targets.Target.GetPositionXZY().Y,
-                            Svc.Targets.Target.GetPositionXZY().Z, radius, element.includeRotation ? Svc.Targets.Target.GetRotationWithOverride(element) : 0f,
+                            Svc.Targets.Target.GetPositionXZY().Z, radius, element.includeRotation ? Svc.Targets.Target.GetRotationWithOverride(layout, element) : 0f,
                             element.overlayPlaceholders ? Svc.Targets.Target : null);
                     }
                     else if(element.type == 3)
                     {
                         if(element.FaceMe)
                         {
-                            var list = Utils.GetFacePositions(layout, element, Svc.Targets.Target, element.faceplayer);
+                            var list = Utils.GetFacePositions(layout, Svc.Targets.Target, element.faceplayer);
                             if(list != null)
                             {
                                 foreach(var pos in list)
                                 {
-                                    var angle = ((element.FaceInvert ? 0 : 180) - (MathHelper.GetRelativeAngle(Svc.Targets.Target.Position.ToVector2(), pos.ToVector2()))).DegreesToRadians();
+                                    var angle = ((element.FaceInvert ? 0 : 180) - MathHelper.GetRelativeAngle(Svc.Targets.Target.Position.ToVector2(), pos.ToVector2())).DegreesToRadians();
                                     AddRotatedLine(layout, element.FaceInvert ? pos.ToXZY() : Svc.Targets.Target.GetPositionXZY(), angle, element, radius, Svc.Targets.Target.HitboxRadius);
                                 }
                             }
                         }
                         else
                         {
-                            var angle = Svc.Targets.Target.GetRotationWithOverride(element);
+                            var angle = Svc.Targets.Target.GetRotationWithOverride(layout, element);
                             AddRotatedLine(layout, Svc.Targets.Target.GetPositionXZY(), angle, element, radius, Svc.Targets.Target.HitboxRadius);
                         }
 
@@ -133,13 +138,13 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
                             {
                                 if(element.FaceMe)
                                 {
-                                    var list = Utils.GetFacePositions(layout, element, Svc.Targets.Target, element.faceplayer);
+                                    var list = Utils.GetFacePositions(layout, Svc.Targets.Target, element.faceplayer);
                                     if(list != null)
                                     {
                                         foreach(var pos in list)
                                         {
                                             var angle = ((element.FaceInvert ? 0 : 180) - (MathHelper.GetRelativeAngle(Svc.Targets.Target.Position.ToVector2(), pos.ToVector2()) - x.Float())).DegreesToRadians();
-                                            var baseAngle = ((element.FaceInvert ? 0 : 180) - (MathHelper.GetRelativeAngle(Svc.Targets.Target.Position.ToVector2(), pos.ToVector2()))).DegreesToRadians();
+                                            var baseAngle = ((element.FaceInvert ? 0 : 180) - MathHelper.GetRelativeAngle(Svc.Targets.Target.Position.ToVector2(), pos.ToVector2())).DegreesToRadians();
                                             AddConeLine(
                                                 element.FaceInvert ? pos.ToXZY() : Svc.Targets.Target.GetPositionXZY(),
                                                 baseAngle,
@@ -147,15 +152,15 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
                                                 element,
                                                 radius,
                                                 x == element.coneAngleMin ? 1f : element.fillIntensity ?? Utils.DefaultFillIntensity,
-                                                false
+                                                false, layout
                                             );
                                         }
                                     }
                                 }
                                 else
                                 {
-                                    var angle = (Svc.Targets.Target.GetRotationWithOverride(element).RadiansToDegrees() - x.Float()).DegreesToRadians();
-                                    var baseAngle = Svc.Targets.Target.GetRotationWithOverride(element);
+                                    var angle = (Svc.Targets.Target.GetRotationWithOverride(layout, element).RadiansToDegrees() - x.Float()).DegreesToRadians();
+                                    var baseAngle = Svc.Targets.Target.GetRotationWithOverride(layout, element);
                                     AddConeLine(
                                         Svc.Targets.Target.GetPositionXZY(),
                                         baseAngle,
@@ -163,7 +168,7 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
                                         element,
                                         radius,
                                         x == element.coneAngleMin ? 1f : element.fillIntensity ?? Utils.DefaultFillIntensity,
-                                        false
+                                        false, layout
                                     );
                                 }
 
@@ -171,22 +176,22 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
                             {
                                 if(element.FaceMe)
                                 {
-                                    var list = Utils.GetFacePositions(layout, element, Svc.Targets.Target, element.faceplayer);
+                                    var list = Utils.GetFacePositions(layout, Svc.Targets.Target, element.faceplayer);
                                     if(list != null)
                                     {
                                         foreach(var pos in list)
                                         {
                                             var angle = ((element.FaceInvert ? 0 : 180) - (MathHelper.GetRelativeAngle(Svc.Targets.Target.Position.ToVector2(), pos.ToVector2()) - element.coneAngleMax.Float())).DegreesToRadians();
-                                            var baseAngle = ((element.FaceInvert ? 0 : 180) - (MathHelper.GetRelativeAngle(Svc.Targets.Target.Position.ToVector2(), pos.ToVector2()))).DegreesToRadians();
-                                            AddConeLine(element.FaceInvert ? pos.ToXZY() : Svc.Targets.Target.GetPositionXZY(), baseAngle, angle, element, radius, 1f, true);
+                                            var baseAngle = ((element.FaceInvert ? 0 : 180) - MathHelper.GetRelativeAngle(Svc.Targets.Target.Position.ToVector2(), pos.ToVector2())).DegreesToRadians();
+                                            AddConeLine(element.FaceInvert ? pos.ToXZY() : Svc.Targets.Target.GetPositionXZY(), baseAngle, angle, element, radius, 1f, true, layout);
                                         }
                                     }
                                 }
                                 else
                                 {
-                                    var angle = (Svc.Targets.Target.GetRotationWithOverride(element).RadiansToDegrees() - element.coneAngleMax.Float()).DegreesToRadians();
-                                    var baseAngle = Svc.Targets.Target.GetRotationWithOverride(element);
-                                    AddConeLine(Svc.Targets.Target.GetPositionXZY(), baseAngle, angle, element, radius, 1f, true);
+                                    var angle = (Svc.Targets.Target.GetRotationWithOverride(layout, element).RadiansToDegrees() - element.coneAngleMax.Float()).DegreesToRadians();
+                                    var baseAngle = Svc.Targets.Target.GetRotationWithOverride(layout, element);
+                                    AddConeLine(Svc.Targets.Target.GetPositionXZY(), baseAngle, angle, element, radius, 1f, true, layout);
                                 }
 
                             }
@@ -208,7 +213,7 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
                         {
                             ret = true;
                             objectList.Add(a);
-                            
+
                         }
                     }
                 }
@@ -222,26 +227,26 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
                         if(element.type == 1)
                         {
                             DrawCircle(layout, element, obj.GetPositionXZY().X, obj.GetPositionXZY().Y, obj.GetPositionXZY().Z, aradius,
-                                element.includeRotation ? obj.GetRotationWithOverride(element) : 0f,
+                                element.includeRotation ? obj.GetRotationWithOverride(layout, element) : 0f,
                                 element.overlayPlaceholders ? obj : null);
                         }
                         else if(element.type == 3)
                         {
                             if(element.FaceMe)
                             {
-                                var list = Utils.GetFacePositions(layout, element, obj, element.faceplayer);
+                                var list = Utils.GetFacePositions(layout, obj, element.faceplayer);
                                 if(list != null)
                                 {
                                     foreach(var pos in list)
                                     {
-                                        var angle = ((element.FaceInvert ? 0 : 180) - (MathHelper.GetRelativeAngle(obj.Position.ToVector2(), pos.ToVector2()))).DegreesToRadians();
+                                        var angle = ((element.FaceInvert ? 0 : 180) - MathHelper.GetRelativeAngle(obj.Position.ToVector2(), pos.ToVector2())).DegreesToRadians();
                                         AddRotatedLine(layout, element.FaceInvert ? pos.ToXZY() : obj.GetPositionXZY(), angle, element, aradius, obj.HitboxRadius);
                                     }
                                 }
                             }
                             else
                             {
-                                var angle = obj.GetRotationWithOverride(element);
+                                var angle = obj.GetRotationWithOverride(layout, element);
                                 AddRotatedLine(layout, obj.GetPositionXZY(), angle, element, aradius, obj.HitboxRadius);
                             }
 
@@ -254,13 +259,13 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
                                 {
                                     if(element.FaceMe)
                                     {
-                                        var list = Utils.GetFacePositions(layout, element, obj, element.faceplayer);
+                                        var list = Utils.GetFacePositions(layout, obj, element.faceplayer);
                                         if(list != null)
                                         {
                                             foreach(var pos in list)
                                             {
                                                 var angle = ((element.FaceInvert ? 0 : 180) - (MathHelper.GetRelativeAngle(obj.Position.ToVector2(), pos.ToVector2()) - x.Float())).DegreesToRadians();
-                                                var baseAngle = ((element.FaceInvert ? 0 : 180) - (MathHelper.GetRelativeAngle(obj.Position.ToVector2(), pos.ToVector2()))).DegreesToRadians();
+                                                var baseAngle = ((element.FaceInvert ? 0 : 180) - MathHelper.GetRelativeAngle(obj.Position.ToVector2(), pos.ToVector2())).DegreesToRadians();
                                                 AddConeLine(
                                                     element.FaceInvert ? pos.ToXZY() : obj.GetPositionXZY(),
                                                     baseAngle,
@@ -268,15 +273,15 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
                                                     element,
                                                     aradius,
                                                     x == element.coneAngleMin ? 1f : element.fillIntensity ?? Utils.DefaultFillIntensity,
-                                                    false
+                                                    false, layout
                                                 );
                                             }
                                         }
                                     }
                                     else
                                     {
-                                        var angle = (obj.GetRotationWithOverride(element).RadiansToDegrees() - x.Float()).DegreesToRadians();
-                                        var baseAngle = obj.GetRotationWithOverride(element);
+                                        var angle = (obj.GetRotationWithOverride(layout, element).RadiansToDegrees() - x.Float()).DegreesToRadians();
+                                        var baseAngle = obj.GetRotationWithOverride(layout, element);
                                         AddConeLine(
                                             obj.GetPositionXZY(),
                                             baseAngle,
@@ -284,7 +289,7 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
                                             element,
                                             aradius,
                                             x == element.coneAngleMin ? 1f : element.fillIntensity ?? Utils.DefaultFillIntensity,
-                                            false
+                                            false, layout
                                         );
                                     }
 
@@ -292,22 +297,22 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
                                 {
                                     if(element.FaceMe)
                                     {
-                                        var list = Utils.GetFacePositions(layout, element, obj, element.faceplayer);
+                                        var list = Utils.GetFacePositions(layout, obj, element.faceplayer);
                                         if(list != null)
                                         {
                                             foreach(var pos in list)
                                             {
                                                 var angle = ((element.FaceInvert ? 0 : 180) - (MathHelper.GetRelativeAngle(obj.Position.ToVector2(), pos.ToVector2()) - element.coneAngleMax.Float())).DegreesToRadians();
-                                                var baseAngle = ((element.FaceInvert ? 0 : 180) - (MathHelper.GetRelativeAngle(obj.Position.ToVector2(), pos.ToVector2()))).DegreesToRadians();
-                                                AddConeLine(element.FaceInvert ? pos.ToXZY() : obj.GetPositionXZY(), baseAngle, angle, element, aradius, 1f, true);
+                                                var baseAngle = ((element.FaceInvert ? 0 : 180) - MathHelper.GetRelativeAngle(obj.Position.ToVector2(), pos.ToVector2())).DegreesToRadians();
+                                                AddConeLine(element.FaceInvert ? pos.ToXZY() : obj.GetPositionXZY(), baseAngle, angle, element, aradius, 1f, true, layout);
                                             }
                                         }
                                     }
                                     else
                                     {
-                                        var angle = (obj.GetRotationWithOverride(element).RadiansToDegrees() - element.coneAngleMax.Float()).DegreesToRadians();
-                                        var baseAngle = obj.GetRotationWithOverride(element);
-                                        AddConeLine(obj.GetPositionXZY(), baseAngle, angle, element, aradius, 1f, true);
+                                        var angle = (obj.GetRotationWithOverride(layout, element).RadiansToDegrees() - element.coneAngleMax.Float()).DegreesToRadians();
+                                        var baseAngle = obj.GetRotationWithOverride(layout, element);
+                                        AddConeLine(obj.GetPositionXZY(), baseAngle, angle, element, aradius, 1f, true, layout);
                                     }
 
                                 }
@@ -321,156 +326,158 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
         }
         else if(element.type == 2)
         {
-            if(element.radius > 0)
+            foreach(var x in CommonRenderUtils.ProcessLineAtFixedCoords(element, layout))
             {
-                if(!LayoutUtils.ShouldDraw(element.refX, Utils.GetPlayerPositionXZY().X, element.refY, Utils.GetPlayerPositionXZY().Y)
-                    && !LayoutUtils.ShouldDraw(element.offX, Utils.GetPlayerPositionXZY().X, element.offY, Utils.GetPlayerPositionXZY().Y)) return ret;
-                ret = true;
-                Utils.PerpOffset(new Vector2(element.refX, element.refY), new Vector2(element.offX, element.offY), 0f, element.radius, out _, out var p1);
-                Utils.PerpOffset(new Vector2(element.refX, element.refY), new Vector2(element.offX, element.offY), 0f, -element.radius, out _, out var p2);
-                Utils.PerpOffset(new Vector2(element.refX, element.refY), new Vector2(element.offX, element.offY), 1f, element.radius, out _, out var p3);
-                Utils.PerpOffset(new Vector2(element.refX, element.refY), new Vector2(element.offX, element.offY), 1f, -element.radius, out _, out var p4);
-                var rect = new DisplayObjectRect()
+                if(element.radius > 0)
                 {
-                    l1 = new DisplayObjectLine(p1.X, p1.Y, element.refZ,
-                    p2.X, p2.Y, element.refZ,
-                    element.thicc, element.color),
-                    l2 = new DisplayObjectLine(p3.X, p3.Y, element.offZ,
-                    p4.X, p4.Y, element.offZ,
-                    element.thicc, element.color)
-                };
-                if(P.Config.AltRectFill)
-                {
-                    AddAlternativeFillingRect(rect, GetFillStepRect(element.FillStep), element.fillIntensity ?? Utils.DefaultFillIntensity, element.Filled);
-                }
-            }
-            else
-            {
-                if(
-                    (
-                        layout == null || !layout.UseDistanceLimit || LayoutUtils.CheckDistanceToLineCondition(layout, element)
-                    ) &&
-                    (
-                LayoutUtils.ShouldDraw(element.offX, Utils.GetPlayerPositionXZY().X, element.offY, Utils.GetPlayerPositionXZY().Y)
-                    || LayoutUtils.ShouldDraw(element.refX, Utils.GetPlayerPositionXZY().X, element.refY, Utils.GetPlayerPositionXZY().Y)
-                    )
-                    )
-                {
+                    if(!LayoutUtils.ShouldDraw(x.refX, Utils.GetPlayerPositionXZY().X, x.refY, Utils.GetPlayerPositionXZY().Y)
+                        && !LayoutUtils.ShouldDraw(x.offX, Utils.GetPlayerPositionXZY().X, x.offY, Utils.GetPlayerPositionXZY().Y)) continue;
                     ret = true;
-                    DisplayObjects.Add(new DisplayObjectLine(element.refX, element.refY, element.refZ, element.offX, element.offY, element.offZ, element.thicc, element.color));
+                    Utils.PerpOffset(new Vector2(x.refX, x.refY), new Vector2(x.offX, x.offY), 0f, element.radius, out _, out var p1);
+                    Utils.PerpOffset(new Vector2(x.refX, x.refY), new Vector2(x.offX, x.offY), 0f, -element.radius, out _, out var p2);
+                    Utils.PerpOffset(new Vector2(x.refX, x.refY), new Vector2(x.offX, x.offY), 1f, element.radius, out _, out var p3);
+                    Utils.PerpOffset(new Vector2(x.refX, x.refY), new Vector2(x.offX, x.offY), 1f, -element.radius, out _, out var p4);
+                    var rect = new DisplayObjectRect()
+                    {
+                        l1 = new DisplayObjectLine(p1.X, p1.Y, x.refZ, p2.X, p2.Y, x.refZ, element.thicc, element.color),
+                        l2 = new DisplayObjectLine(p3.X, p3.Y, x.offZ, p4.X, p4.Y, x.offZ, element.thicc, element.color)
+                    };
+                    if(P.Config.AltRectFill)
+                    {
+                        AddAlternativeFillingRect(rect, GetFillStepRect(element.FillStep), element.fillIntensity ?? Utils.DefaultFillIntensity, element.Filled);
+                    }
+                }
+                else
+                {
+                    if(
+                        (
+                            layout == null || !layout.UseDistanceLimit || LayoutUtils.CheckDistanceToLineCondition(layout, new(x.refX, x.refY, x.refZ), new(x.refX, x.refY, x.refZ))
+                        ) &&
+                        (
+                    LayoutUtils.ShouldDraw(x.offX, Utils.GetPlayerPositionXZY().X, x.offY, Utils.GetPlayerPositionXZY().Y)
+                        || LayoutUtils.ShouldDraw(x.refX, Utils.GetPlayerPositionXZY().X, x.refY, Utils.GetPlayerPositionXZY().Y)
+                        )
+                        )
+                    {
+                        ret = true;
+                        DisplayObjects.Add(new DisplayObjectLine(x.refX, x.refY, x.refZ, x.offX, x.offY, x.offZ, element.thicc, element.color));
+                    }
                 }
             }
         }
         else if(element.type == 5)
         {
-            if(element.coneAngleMax > element.coneAngleMin)
+            foreach(var coords in CommonRenderUtils.ProcessFixedPositionShape(element, layout))
             {
-                var pos = new Vector3(element.refX + element.offX, element.refY + element.offY, element.refZ + element.offZ);
-                if(!LayoutUtils.ShouldDraw(pos.X, Utils.GetPlayerPositionXZY().X, pos.Y, Utils.GetPlayerPositionXZY().Y)) return ret;
-                ret = true;
-                if(P.Config.FillCone)
+                if(element.coneAngleMax > element.coneAngleMin)
                 {
-                    if(element.FaceMe)
+                    var pos = new Vector3(coords.refX + element.offX, coords.refY + element.offY, coords.refZ + element.offZ);
+                    if(!LayoutUtils.ShouldDraw(pos.X, Utils.GetPlayerPositionXZY().X, pos.Y, Utils.GetPlayerPositionXZY().Y)) return ret;
+                    ret = true;
+                    if(P.Config.FillCone)
                     {
-                        var list = Utils.GetFacePositions(layout, element, null, element.faceplayer);
-                        if(list != null)
+                        if(element.FaceMe)
                         {
-                            foreach(var fpos in list)
+                            var list = Utils.GetFacePositions(layout, null, element.faceplayer);
+                            if(list != null)
                             {
-                                var baseAngle = ((element.FaceInvert ? 180 : 0) + MathHelper.GetRelativeAngle(new Vector2(element.refX + element.offX, element.refY + element.offY), fpos.ToVector2())).DegreesToRadians() + MathF.PI;
-                                var startRad = baseAngle + element.coneAngleMin.Float().DegreesToRadians() + MathF.PI / 2;
-                                var endRad = baseAngle + element.coneAngleMax.Float().DegreesToRadians() + MathF.PI / 2;
-                                AddCone(layout, element.FaceInvert ? pos.ToXZY() : pos, startRad, endRad, element, element.radius);
+                                foreach(var fpos in list)
+                                {
+                                    var baseAngle = ((element.FaceInvert ? 180 : 0) + MathHelper.GetRelativeAngle(new Vector2(coords.refX + element.offX, coords.refY + element.offY), fpos.ToVector2())).DegreesToRadians() + MathF.PI;
+                                    var startRad = baseAngle + element.coneAngleMin.Float().DegreesToRadians() + (MathF.PI / 2);
+                                    var endRad = baseAngle + element.coneAngleMax.Float().DegreesToRadians() + (MathF.PI / 2);
+                                    AddCone(layout, element.FaceInvert ? pos.ToXZY() : pos, startRad, endRad, element, element.radius);
+                                }
                             }
                         }
+                        else
+                        {
+                            var baseAngle = 0f;
+                            var startRad = baseAngle + element.coneAngleMin.Float().DegreesToRadians() + (MathF.PI / 2);
+                            var endRad = baseAngle + element.coneAngleMax.Float().DegreesToRadians() + (MathF.PI / 2);
+                            AddCone(layout, pos, startRad, endRad, element, element.radius);
+                        }
+
                     }
                     else
                     {
-                        var baseAngle = 0f;
-                        var startRad = baseAngle + element.coneAngleMin.Float().DegreesToRadians() + MathF.PI / 2;
-                        var endRad = baseAngle + element.coneAngleMax.Float().DegreesToRadians() + MathF.PI / 2;
-                        AddCone(layout, pos, startRad, endRad, element, element.radius);
-                    }
-
-                }
-                else
-                {
-                    for(var x = element.coneAngleMin; x < element.coneAngleMax; x += GetFillStepCone(element.FillStep))
-                    {
-                        if(element.FaceMe)
+                        for(var x = element.coneAngleMin; x < element.coneAngleMax; x += GetFillStepCone(element.FillStep))
                         {
-                            var list = Utils.GetFacePositions(layout, element, null, element.faceplayer);
-                            if(list != null)
+                            if(element.FaceMe)
                             {
-                                foreach(var fpos in list)
+                                var list = Utils.GetFacePositions(layout, null, element.faceplayer);
+                                if(list != null)
                                 {
-                                    var angle = ((element.FaceInvert ? 0 : 180) - (MathHelper.GetRelativeAngle(
-                                        new Vector2(element.refX + element.offX, element.refY + element.offY),
-                                        fpos.ToVector2()
-                                    ) - x.Float())).DegreesToRadians();
+                                    foreach(var fpos in list)
+                                    {
+                                        var angle = ((element.FaceInvert ? 0 : 180) - (MathHelper.GetRelativeAngle(
+                                            new Vector2(coords.refX + element.offX, coords.refY + element.offY),
+                                            fpos.ToVector2()
+                                        ) - x.Float())).DegreesToRadians();
 
-                                    var baseAngle = ((element.FaceInvert ? 0 : 180) - (MathHelper.GetRelativeAngle(
-                                        new Vector2(element.refX + element.offX, element.refY + element.offY),
-                                        fpos.ToVector2()
-                                    ))).DegreesToRadians();
+                                        var baseAngle = ((element.FaceInvert ? 0 : 180) - MathHelper.GetRelativeAngle(
+                                            new Vector2(coords.refX + element.offX, coords.refY + element.offY),
+                                            fpos.ToVector2()
+                                        )).DegreesToRadians();
 
-                                    AddConeLine(
-                                        element.FaceInvert ? fpos.ToXZY() : pos,
-                                        baseAngle,
-                                        angle,
-                                        element,
-                                        element.radius,
-                                        x == element.coneAngleMin ? 1f : element.fillIntensity ?? Utils.DefaultFillIntensity,
-                                        false
-                                    );
+                                        AddConeLine(
+                                            element.FaceInvert ? fpos.ToXZY() : pos,
+                                            baseAngle,
+                                            angle,
+                                            element,
+                                            element.radius,
+                                            x == element.coneAngleMin ? 1f : element.fillIntensity ?? Utils.DefaultFillIntensity,
+                                            false, layout
+                                        );
+                                    }
                                 }
                             }
-                        }
-                        else
-                        {
-                            var angle = (-x.Float()).DegreesToRadians();
-                            var baseAngle = 0f;
-                            AddConeLine(
-                                pos,
-                                baseAngle,
-                                angle,
-                                element,
-                                element.radius,
-                                x == element.coneAngleMin ? 1f : element.fillIntensity ?? Utils.DefaultFillIntensity,
-                                false
-                            );
-                        }
-
-                    }
-                    {
-                        if(element.FaceMe)
-                        {
-                            var list = Utils.GetFacePositions(layout, element, null, element.faceplayer);
-                            if(list != null)
+                            else
                             {
-                                foreach(var fpos in list)
+                                var angle = (-x.Float()).DegreesToRadians();
+                                var baseAngle = 0f;
+                                AddConeLine(
+                                    pos,
+                                    baseAngle,
+                                    angle,
+                                    element,
+                                    element.radius,
+                                    x == element.coneAngleMin ? 1f : element.fillIntensity ?? Utils.DefaultFillIntensity,
+                                    false, layout
+                                );
+                            }
+
+                        }
+                        {
+                            if(element.FaceMe)
+                            {
+                                var list = Utils.GetFacePositions(layout, null, element.faceplayer);
+                                if(list != null)
                                 {
-                                    var angle = (180 - (MathHelper.GetRelativeAngle(
-                                        new Vector2(element.refX + element.offX, element.refY + element.offY),
-                                        fpos.ToVector2()
-                                    ) - element.coneAngleMax.Float())).DegreesToRadians();
+                                    foreach(var fpos in list)
+                                    {
+                                        var angle = (180 - (MathHelper.GetRelativeAngle(
+                                            new Vector2(coords.refX + element.offX, coords.refY + element.offY),
+                                            fpos.ToVector2()
+                                        ) - element.coneAngleMax.Float())).DegreesToRadians();
 
-                                    var baseAngle = (180 - (MathHelper.GetRelativeAngle(
-                                        new Vector2(element.refX + element.offX, element.refY + element.offY),
-                                        fpos.ToVector2()
-                                    ))).DegreesToRadians();
+                                        var baseAngle = (180 - MathHelper.GetRelativeAngle(
+                                            new Vector2(coords.refX + element.offX, coords.refY + element.offY),
+                                            fpos.ToVector2()
+                                        )).DegreesToRadians();
 
-                                    AddConeLine(pos, baseAngle, angle, element, element.radius, 1f, true);
+                                        AddConeLine(pos, baseAngle, angle, element, element.radius, 1f, true, layout);
+                                    }
                                 }
                             }
-                        }
-                        else
-                        {
-                            var angle = (-element.coneAngleMax.Float()).DegreesToRadians();
-                            var baseAngle = 0f;
-                            AddConeLine(pos, baseAngle, angle, element, element.radius, 1f, true);
-                        }
+                            else
+                            {
+                                var angle = (-element.coneAngleMax.Float()).DegreesToRadians();
+                                var baseAngle = 0f;
+                                AddConeLine(pos, baseAngle, angle, element, element.radius, 1f, true, layout);
+                            }
 
+                        }
                     }
                 }
             }
@@ -488,11 +495,11 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
             cx = rotatedPoint.X;
             cy = rotatedPoint.Y;
         }
-        if(e.tether && !e.Nodraw)
+        if(e.tether && !e.ShouldSkipDraw(layout) && P.Draw)
         {
             DisplayObjects.Add(new DisplayObjectLine(cx,
                 cy,
-                z,
+                z + e.offZ,
                 Utils.GetPlayerPositionXZY().X, Utils.GetPlayerPositionXZY().Y, Utils.GetPlayerPositionXZY().Z,
                 e.thicc, e.color));
         }
@@ -500,7 +507,7 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
         {
             AddCapturedObject(layout, e, new Vector3(cx, z + e.offZ, cy));
         }
-        if(e.Nodraw) return;
+        if(e.ShouldSkipDraw(layout) || !P.Draw) return;
         if(!LayoutUtils.ShouldDraw(cx, Utils.GetPlayerPositionXZY().X, cy, Utils.GetPlayerPositionXZY().Y)) return;
         if(e.thicc > 0)
         {
@@ -537,18 +544,18 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
                 DisplayObjects.Add(new DisplayObjectDot(cx, cy, z + e.offZ, e.thicc, e.color));
             }
         }
-        DrawText(e, go, cx, cy, z);
+        DrawText(e, layout, go, cx, cy, z);
     }
 
-    private void DrawText(Element element, IGameObject associatedGameObject, float cx, float cy, float z)
+    private void DrawText(Element element, Layout layout, IGameObject associatedGameObject, float cx, float cy, float z)
     {
-        if(element.Nodraw) return;
+        if(element.ShouldSkipDraw(layout) || !P.Draw) return;
         if(element.overlayTextIntl.Get(element.overlayText).Length > 0)
         {
             var text = element.overlayTextIntl.Get(element.overlayText);
-            if(associatedGameObject != null)
+            if(true) //revisit
             {
-                text = text.ProcessPlaceholders(associatedGameObject);
+                text = text.ProcessPlaceholders(associatedGameObject, element);
             }
             DisplayObjects.Add(new DisplayObjectText(cx, cy, z + element.offZ + element.overlayVOffset, text, element.overlayBGColor, element.overlayTextColor, element.overlayFScale));
         }
@@ -565,7 +572,7 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
                 {
                     AddCapturedObject(layout, e, new Vector3(pointA.X, pointA.Z, pointA.X));
                 }
-                if(e.Nodraw) return;
+                if(e.ShouldSkipDraw(layout) || !P.Draw) return;
                 if(!LayoutUtils.ShouldDraw(pointA.X, Utils.GetPlayerPositionXZY().X, pointA.Y, Utils.GetPlayerPositionXZY().Y)
                     && !LayoutUtils.ShouldDraw(pointB.X, Utils.GetPlayerPositionXZY().X, pointB.Y, Utils.GetPlayerPositionXZY().Y)) return;
                 DisplayObjects.Add(new DisplayObjectLine(pointA.X, pointA.Y, pointA.Z,
@@ -604,7 +611,7 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
                     tPos.Z + e.refZ));
                     AddCapturedObject(layout, e, new Vector3(start.X, start.Z, start.X));
                 }
-                if(e.Nodraw) return;
+                if(e.ShouldSkipDraw(layout) || !P.Draw) return;
 
                 if(!LayoutUtils.ShouldDraw(pointA.X, Utils.GetPlayerPositionXZY().X, pointA.Y, Utils.GetPlayerPositionXZY().Y)
                     && !LayoutUtils.ShouldDraw(pointB.X, Utils.GetPlayerPositionXZY().X, pointB.Y, Utils.GetPlayerPositionXZY().Y)
@@ -635,7 +642,7 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
                 {
                     AddCapturedObject(layout, e, new Vector3(pointA.X, pointA.Z, pointA.X));
                 }
-                if(e.Nodraw) return;
+                if(e.ShouldSkipDraw(layout) || !P.Draw) return;
                 if(!LayoutUtils.ShouldDraw(pointA.X, Utils.GetPlayerPositionXZY().X, pointA.Y, Utils.GetPlayerPositionXZY().Y)
                     && !LayoutUtils.ShouldDraw(pointB.X, Utils.GetPlayerPositionXZY().X, pointB.Y, Utils.GetPlayerPositionXZY().Y)) return;
                 DisplayObjects.Add(new DisplayObjectLine(pointA.X, pointA.Y, pointA.Z,
@@ -670,7 +677,7 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
                     tPos.Z + e.refZ));
                     AddCapturedObject(layout, e, new Vector3(start.X, start.Z, start.X));
                 }
-                if(e.Nodraw) return;
+                if(e.ShouldSkipDraw(layout) || !P.Draw) return;
 
                 if(!LayoutUtils.ShouldDraw(pointA.X, Utils.GetPlayerPositionXZY().X, pointA.Y, Utils.GetPlayerPositionXZY().Y)
                     && !LayoutUtils.ShouldDraw(pointB.X, Utils.GetPlayerPositionXZY().X, pointB.Y, Utils.GetPlayerPositionXZY().Y)
@@ -701,14 +708,14 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
         {
             AddCapturedObject(layout, e, new Vector3(center.X, center.Z, center.Y));
         }
-        if(e.Nodraw) return;
+        if(e.ShouldSkipDraw(layout) || !P.Draw) return;
         DisplayObjects.Add(new DisplayObjectCone(
             center.X, center.Y, center.Z, radius, startRad, endRad,
             e.thicc, e.color, true
             ));
     }
 
-    private void AddConeLine(Vector3 tPos, float baseAngle, float angle, Element e, float radius, float fillIntensity, bool addText)
+    private void AddConeLine(Vector3 tPos, float baseAngle, float angle, Element e, float radius, float fillIntensity, bool addText, Layout layout)
     {
         tPos = Utils.RotatePoint(tPos.X, tPos.Y, -baseAngle, tPos + new Vector3(-e.offX, e.offY, e.offZ));
         var pointA = Utils.RotatePoint(tPos.X, tPos.Y,
@@ -726,7 +733,7 @@ internal sealed unsafe class ImGuiLegacyRenderer : RenderEngine
             e.thicc, Utils.TransformAlpha(e.color, fillIntensity)));
         if(addText)
         {
-            DrawText(e, null, pointA.X, pointA.Y, pointA.Z);
+            DrawText(e, layout, null, pointA.X, pointA.Y, pointA.Z);
         }
     }
 

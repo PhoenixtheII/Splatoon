@@ -1,13 +1,10 @@
 ﻿using Dalamud.Interface.Components;
 using ECommons.ExcelServices;
 using ECommons.LanguageHelpers;
-using Lumina.Excel.Sheets;
 using Newtonsoft.Json;
 using Splatoon.ConfigGui;
 using Splatoon.ConfigGui.CGuiLayouts.LayoutDrawHeader.Subcommands;
 using Splatoon.Gui.Layouts.Header.Sections;
-using Splatoon.Utility;
-using System.Runtime.CompilerServices;
 using Action = Lumina.Excel.Sheets.Action;
 
 namespace Splatoon;
@@ -16,7 +13,7 @@ internal partial class CGui
 {
     private string NewGroupName = "";
 
-    private void LayoutDrawHeader(Layout layout)
+    internal void LayoutDrawHeader(Layout layout, bool ignoreGroup = false)
     {
         if(ImGui.BeginTable("SingleLayoutEdit", 2, ImGuiTableFlags.NoSavedSettings | ImGuiTableFlags.BordersInnerH))
         {
@@ -24,61 +21,75 @@ internal partial class CGui
             ImGui.TableSetupColumn("##LayoutEdit2", ImGuiTableColumnFlags.WidthStretch);
 
             //ImGui.TableHeadersRow();
-            ImGui.TableNextColumn();
-            var groupCol = P.Config.DisabledGroups.Contains(layout.Group);
-            if(groupCol) ImGui.PushStyleColor(ImGuiCol.Text, EColor.RedBright);
-            ImGuiEx.TextV("Group:".Loc());
-            ImGui.TableNextColumn();
-            ImGuiEx.SetNextItemFullWidth();
-            if(ImGui.BeginCombo("##group", $"{(layout.Group == "" ? "- No group -".Loc() : $"{layout.Group}")}"))
+            if(!ignoreGroup)
             {
-                if(groupCol) ImGui.PopStyleColor();
-                if(ImGui.Selectable("- No group -".Loc()))
+                ImGui.TableNextColumn();
+                var groupCol = Splatoon.P.Config.DisabledGroups.Contains(layout.Group);
+                if(groupCol) ImGui.PushStyleColor(ImGuiCol.Text, EColor.RedBright);
+                ImGuiEx.TextV("Group:".Loc());
+                ImGui.TableNextColumn();
+                ImGuiEx.SetNextItemFullWidth();
+                if(ImGui.BeginCombo("##group", $"{(layout.Group == "" ? "- No group -".Loc() : $"{layout.Group}")}"))
                 {
-                    layout.Group = "";
-                }
-                foreach(var x in P.Config.GroupOrder)
-                {
-                    if(ImGui.Selectable(x))
+                    if(groupCol) ImGui.PopStyleColor();
+                    if(ImGui.Selectable("- No group -".Loc()))
                     {
-                        layout.Group = x;
+                        layout.Group = "";
                     }
-                }
-                void Add()
-                {
-                    layout.Group = NewGroupName;
-                    NewGroupName = "";
-                    ImGui.CloseCurrentPopup();
-                }
-                ImGuiEx.InputWithRightButtonsArea("SelectGroup", delegate
-                {
-                    if(ImGui.InputTextWithHint("##NewGroupName", "New group...".Loc(), ref NewGroupName, 100, ImGuiInputTextFlags.EnterReturnsTrue))
+                    foreach(var x in Splatoon.P.Config.GroupOrder)
                     {
-                        Add();
+                        if(ImGui.Selectable(x))
+                        {
+                            layout.Group = x;
+                        }
                     }
-                    NewGroupName = NewGroupName.SanitizeName();
-                }, delegate
-                {
-                    if(ImGui.Button("Add".Loc()))
+                    void Add()
                     {
-                        Add();
+                        layout.Group = NewGroupName;
+                        NewGroupName = "";
+                        ImGui.CloseCurrentPopup();
                     }
-                });
-                ImGui.EndCombo();
+                    ImGuiEx.InputWithRightButtonsArea("SelectGroup", delegate
+                    {
+                        if(ImGui.InputTextWithHint("##NewGroupName", "New group...".Loc(), ref NewGroupName, 100, ImGuiInputTextFlags.EnterReturnsTrue))
+                        {
+                            Add();
+                        }
+                        NewGroupName = NewGroupName.SanitizeName();
+                    }, delegate
+                    {
+                        if(ImGui.Button("Add".Loc()))
+                        {
+                            Add();
+                        }
+                    });
+                    ImGui.EndCombo();
+                }
+                else
+                {
+                    if(groupCol) ImGui.PopStyleColor();
+                }
             }
-            else
-            {
-                if(groupCol) ImGui.PopStyleColor();
-            }
-
 
             ImGui.TableNextColumn();
             ImGuiEx.TextV("Export:".Loc());
             ImGui.TableNextColumn();
-            if(ImGui.Button("Copy to clipboard".Loc()))
+            if(ImGuiEx.IconButtonWithText(FontAwesomeIcon.Copy, "Copy".Loc()))
             {
                 layout.ExportToClipboard();
             }
+            ImGui.SameLine();
+            if(ImGuiEx.IconButtonWithText(FontAwesomeIcon.Copy, "Copy Elements".Loc()))
+            {
+                StringBuilder sb = new();
+                foreach(var e in layout.ElementsL)
+                {
+                    if(IsKeyPressed(ECommons.WindowsFormsReflector.Keys.Shift) && !e.Enabled) continue;
+                    sb.AppendLine(e.Serialize());
+                }
+                Copy(sb.ToString());
+            }
+            ImGuiEx.Tooltip("Hold Shift + Click = export only enabled");
             ImGui.SameLine();
             ImGuiEx.TextV("Share:".Loc());
             ImGui.SameLine();
@@ -99,7 +110,6 @@ internal partial class CGui
                 HTTPExportToClipboard(layout);
             }
             ImGuiEx.Tooltip("Hold ALT to copy raw JSON (for usage with post body or you'll have to urlencode it yourself)\nHold CTRL and click to copy urlencoded raw".Loc());
-
 
             ImGui.TableNextColumn();
             ImGui.Checkbox("Enabled".Loc(), ref layout.Enabled);
@@ -142,6 +152,12 @@ internal partial class CGui
             ImGui.TableNextColumn();
             ImGuiEx.SetNextItemFullWidth();
             layout.InternationalName.ImGuiEdit(ref layout.Name);
+
+            ImGui.TableNextColumn();
+            ImGuiEx.TextV("No draw:".Loc());
+            ImGui.TableNextColumn();
+            ImGui.Checkbox("##nodraw", ref layout.Nodraw);
+            ImGuiEx.HelpMarker("Layout won't be rendered. It will still be processed.");
 
             ImGui.TableNextColumn();
             ImGuiEx.TextV("Display conditions:".Loc());
@@ -216,10 +232,10 @@ internal partial class CGui
             ImGui.TableNextColumn();
             ImGui.Checkbox("Freeze".Loc(), ref layout.Freezing);
             ImGuiComponents.HelpMarker(
-@"Freeze is an advanced setting that can have negative side effects.
-When the requirements to display an element are met,
-a new element is created and frozen in place and displayed for a duration.
-New frozen elements are created every refreeze interval.".Loc());
+                @"Freeze is an advanced setting that can have negative side effects.
+                When the requirements to display an element are met,
+                a new element is created and frozen in place and displayed for a duration.
+                New frozen elements are created every refreeze interval.".Loc());
             ImGui.TableNextColumn();
             layout.DrawFreezing();
 
@@ -272,12 +288,11 @@ New frozen elements are created every refreeze interval.".Loc());
             ImGui.EndTable();
         }
 
-
         var i = layout.Name;
         var topCursorPos = ImGui.GetCursorPos();
     }
 
-    static List<uint> ProjectableActions
+    private static List<uint> ProjectableActions
     {
         get
         {
@@ -289,14 +304,14 @@ New frozen elements are created every refreeze interval.".Loc());
                     if(x.Name != "" && !x.IsPlayerAction && !x.IsPvP && x.Cast100ms > 0)
                     {
                         field.Add(x.RowId);
-                    } 
+                    }
                 }
             }
             return field;
         }
     }
 
-    static void DrawActionListSelector(string id, List<uint> actions)
+    private static void DrawActionListSelector(string id, List<uint> actions)
     {
         ImGui.PushID(id);
         string preview;

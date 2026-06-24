@@ -23,6 +23,7 @@ using NotificationMasterAPI;
 using Splatoon.Gui;
 using Splatoon.Gui.Priority;
 using Splatoon.Gui.Scripting;
+using Splatoon.Gui.Windows;
 using Splatoon.Memory;
 using Splatoon.Modules;
 using Splatoon.RenderEngines.DirectX11;
@@ -35,6 +36,7 @@ using Localization = ECommons.LanguageHelpers.Localization;
 using ObjectKind = Dalamud.Game.ClientState.Objects.Enums.ObjectKind;
 
 namespace Splatoon;
+
 public unsafe class Splatoon : IDalamudPlugin
 {
     public const string DiscordURL = "https://discord.gg/Zzrcc8kmvy";
@@ -47,6 +49,7 @@ public unsafe class Splatoon : IDalamudPlugin
     internal Configuration Config;
     internal Dictionary<ushort, TerritoryType> Zones;
     public static string BasePlayerOverride = "";
+    public bool Draw = true;
     public static IPlayerCharacter BasePlayer
     {
         get
@@ -104,8 +107,8 @@ public unsafe class Splatoon : IDalamudPlugin
     internal Dictionary<(string Name, uint EntityId, ulong GameObjectId, uint DataID, int ModelID, uint NPCID, uint NameID, ObjectKind type), ObjectInfo> loggedObjectList = [];
     internal bool LogObjects = false;
     internal bool DisableLineFix = false;
-    private int phase = 1;
-    internal int Phase { get => phase; set { phase = value; ScriptingProcessor.OnPhaseChange(value); } }
+
+    internal int Phase { get; set { field = value; ScriptingProcessor.OnPhaseChange(value); } } = 1;
     internal int LayoutAmount = 0;
     internal int ElementAmount = 0;
     internal static string LimitGaugeResets = "";
@@ -158,8 +161,7 @@ public unsafe class Splatoon : IDalamudPlugin
         dynamicElements = [];
         SetupShutdownHttp(Config.UseHttpServer);
 
-        ConfigGui = new CGui(this);
-        EzConfigGui.Init(() => { });
+        ConfigGui = new CGui();
         Svc.PluginInterface.UiBuilder.OpenConfigUi -= EzConfigGui.Open;
         PinnedElementEditWindow = new();
         EzConfigGui.WindowSystem.AddWindow(PinnedElementEditWindow);
@@ -223,7 +225,6 @@ public unsafe class Splatoon : IDalamudPlugin
         Element.Init();
         mapEffectProcessor = new();
         TetherProcessor = new();
-        ObjectEffectProcessor = new();
         DirectorUpdate.Init(DirectorUpdateProcessor.ProcessDirectorUpdate);
         ActionEffect.Init(ActionEffectProcessor.ProcessActionEffect);
         ActionEffect.ActionEffectEvent += ScriptingProcessor.OnActionEffectEvent;
@@ -262,6 +263,11 @@ public unsafe class Splatoon : IDalamudPlugin
         SplatoonIPC.Init();
     }
 
+    private void OnChatMessage(Dalamud.Game.Chat.IHandleableChatMessage message)
+    {
+        this.OnChatMessage(message.Type, message.Timestamp, message.Sender, message.Message);
+    }
+
     public void Dispose()
     {
         Disposed = true;
@@ -292,7 +298,6 @@ public unsafe class Splatoon : IDalamudPlugin
         });
         Safe(mapEffectProcessor.Dispose);
         Safe(TetherProcessor.Dispose);
-        Safe(ObjectEffectProcessor.Dispose);
         Safe(AttachedInfo.Dispose);
         Safe(ScriptingProcessor.Dispose);
         Safe(BuffEffectProcessor.Dispose);
@@ -344,7 +349,7 @@ public unsafe class Splatoon : IDalamudPlugin
     }
 
     internal static readonly string[] InvalidSymbols = { "", "", "", "“", "”", "" };
-    internal void OnChatMessage(XivChatType type, int timestamp, ref SeString sender, ref SeString message, ref bool isHandled)
+    internal void OnChatMessage(XivChatType type, int timestamp, SeString sender, SeString message)
     {
         var inttype = (int)type;
         if(inttype == 2105 && LimitGaugeResets.Equals(message.ToString()))
@@ -390,15 +395,12 @@ public unsafe class Splatoon : IDalamudPlugin
         }
         else
         {
-            if(HttpServer != null)
-            {
-                HttpServer.Dispose();
-                HttpServer = null;
-            }
+            HttpServer?.Dispose();
+            HttpServer = null;
         }
     }
 
-    internal void TerritoryChangedEvent(ushort e)
+    internal void TerritoryChangedEvent(uint e)
     {
         PriorityPopupWindow.IsOpen = false;
         PriorityPopupWindow.Open(false);
@@ -457,7 +459,6 @@ public unsafe class Splatoon : IDalamudPlugin
             l.FreezeInfo = new();
         }
     }
-
 
     internal void Tick(IFramework framework)
     {
@@ -591,8 +592,29 @@ public unsafe class Splatoon : IDalamudPlugin
                     ProcessLayout(i);
                 }
 
-                ScriptingProcessor.Scripts.Each(x => { if(x.IsEnabled) x.Controller.Layouts.Values.Each(ProcessLayout); });
-                ScriptingProcessor.Scripts.Each(x => { if(x.IsEnabled || x.InternalData.UnconditionalDraw) x.Controller.Elements.Each(z => S.RenderManager.GetRenderer(z.Value).ProcessElement(z.Value, null, x.InternalData.UnconditionalDraw && x.InternalData.UnconditionalDrawElements.Contains(z.Key))); });
+                foreach(var x in ScriptingProcessor.Scripts)
+                {
+                    if(x.IsEnabled || x.InternalData.UnconditionalDraw)
+                    {
+                        foreach(var z in x.Controller.Layouts)
+                        {
+                            ProcessLayout(z.Value, 
+                                (x.InternalData.UnconditionalDraw && x.InternalData.UnconditionalDrawLayouts.Contains(z.Key)) 
+                                || (S.PinnedLayoutEdit.IsOpen && ReferenceEquals(S.PinnedLayoutEdit.EditingLayout, z.Value))
+                                );
+                        }
+                    }
+                }
+                foreach(var x in ScriptingProcessor.Scripts) 
+                { 
+                    if(x.IsEnabled || x.InternalData.UnconditionalDraw) 
+                    {
+                        foreach(var z in x.Controller.Elements)
+                        {
+                            S.RenderManager.GetRenderer(z.Value).ProcessElement(z.Value, null, x.InternalData.UnconditionalDraw && x.InternalData.UnconditionalDrawElements.Contains(z.Key));
+                        }
+                    }
+                }
                 foreach(var e in InjectedElements)
                 {
                     S.RenderManager.GetRenderer(e).ProcessElement(e);
@@ -667,10 +689,10 @@ public unsafe class Splatoon : IDalamudPlugin
         ScriptingProcessor.Scripts.Each(x => x.Controller.Layouts.Values.Each(ResetLayout));
     }
 
-    internal void ProcessLayout(Layout l)
+    internal void ProcessLayout(Layout l, bool forceVisible = false)
     {
         l.ConditionalStatus = null;
-        if(LayoutUtils.IsLayoutVisible(l))
+        if(LayoutUtils.IsLayoutVisible(l) || forceVisible)
         {
             LayoutAmount++;
             if(l.Freezing)
@@ -766,6 +788,8 @@ public unsafe class Splatoon : IDalamudPlugin
     public void BeginS2W(object cls, string x, string y, string z)
     {
         s2wInfo = new(cls, x, y, z);
+        var coords = s2wInfo.GetValues();
+        Utils.SetCursorTo(coords.x, coords.z, coords.y);
     }
 
     internal void ProcessS2W()
@@ -786,7 +810,7 @@ public unsafe class Splatoon : IDalamudPlugin
                 }
             }
             if(!lmbdown && prevMouseState)
-            { 
+            {
                 s2wInfo = null;
             }
             prevMouseState = lmbdown;

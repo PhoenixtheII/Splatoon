@@ -2,13 +2,13 @@
 using Dalamud.Game.ClientState.Objects.SubKinds;
 using ECommons.Configuration;
 using ECommons.GameFunctions;
+using ECommons.GameHelpers.LegacyPlayer;
 using FFXIVClientStructs.FFXIV.Client.Game.Event;
+using Splatoon.Gui.Priority;
+using Splatoon.SplatoonScripting.Priority;
 using System.Collections.ObjectModel;
-using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.CodeAnalysis;
-using System.DirectoryServices.ActiveDirectory;
 using System.Runtime.CompilerServices;
-using System.Xml.Linq;
 #nullable enable
 namespace Splatoon.SplatoonScripting;
 
@@ -18,7 +18,7 @@ public unsafe class Controller
     internal Dictionary<string, Layout> Layouts = [];
     internal Dictionary<string, Element> Elements = [];
     internal List<TickScheduler> TickSchedulers = [];
-    internal IEzConfig? Configuration;
+    internal object? Configuration;
     internal long AutoResetAt = long.MaxValue;
 
     internal int autoIncrement = 0;
@@ -31,6 +31,7 @@ public unsafe class Controller
 
     public Splatoon Plugin => Splatoon.P;
 
+    [Obsolete("Use SplatoonScript.BasePlayer")]
     public IPlayerCharacter BasePlayer => Splatoon.BasePlayer;
 
     /// <summary>
@@ -55,12 +56,14 @@ public unsafe class Controller
 
     public int Scene => *global::Splatoon.Memory.Scene.ActiveScene;
 
+    public uint AttentionColor => Utils.GetAttentionColor().ToUint();
+
     /// <summary>
     /// Loads if unloaded and returns script configuration file.
     /// </summary>
     /// <typeparam name="T">Configuration class, implementing IEzConfig</typeparam>
     /// <returns>Loaded configuration</returns>
-    public T GetConfig<T>() where T : IEzConfig, new()
+    public T GetConfig<T>() where T : new()
     {
         Configuration ??= EzConfig.LoadConfiguration<T>(Script.InternalData.ConfigurationPath, false);
         return (T)Configuration;
@@ -93,7 +96,9 @@ public unsafe class Controller
 
     public bool TryRegisterLayoutFromCode(string ExportString, [NotNullWhen(true)] out Layout? layout, bool overwrite = false)
     {
-        return TryRegisterLayoutFromCode($"unnamed-{AutoIncrement}", ExportString, out layout, overwrite);
+        var ret = ScriptingEngine.TryDecodeLayout(ExportString, out layout) && TryRegisterLayout(layout.Name, layout, overwrite);
+        if(ret) ElementNamesAsKeys.Add(layout.Name);
+        return ret;
     }
 
     /// <summary>
@@ -114,10 +119,25 @@ public unsafe class Controller
         return true;
     }
 
-
     public bool TryRegisterLayout(Layout layout, bool overwrite = false)
     {
         return TryRegisterLayout($"unnamed-{AutoIncrement}", layout, overwrite);
+    }
+
+    public void RegisterLayoutFromCode(string key, string code)
+    {
+        if(!TryRegisterLayoutFromCode(key, code, out _, false))
+        {
+            throw new InvalidOperationException($"Duplicate layout registration: {key}");
+        }
+    }
+
+    public void RegisterLayoutFromCode(string code)
+    {
+        if(!TryRegisterLayoutFromCode(code, out _, false))
+        {
+            throw new InvalidOperationException($"Duplicate layout registration: {code.Trim(100)}");
+        }
     }
 
     /// <summary>
@@ -150,6 +170,23 @@ public unsafe class Controller
     {
         return ScriptingEngine.TryDecodeElement(ExportString, out element) && TryRegisterElement(UniqueName, element, overwrite);
     }
+
+    /// <summary>
+    /// Attempts to register previously exported from plugin element for further usage. End user will be able to edit this element as they wish and results of the edit will be saved. Enabled elements are subject for immediate processing when the script is enabled. Element name will be used as key.
+    /// </summary>
+    /// <param name="ExportString">An exported element string.</param>
+    /// <param name="element">Decoded element object.</param>
+    /// <param name="overwrite">Whether to overwrite existing element with same name if it's present.</param>
+    /// <returns>Whether element was successfully registered.</returns>
+    public bool TryRegisterElementFromCode(string ExportString, [NotNullWhen(true)] out Element? element, bool overwrite = false)
+    {
+        var ret = ScriptingEngine.TryDecodeElement(ExportString, out element) && TryRegisterElement(element.Name, element, overwrite);
+        if(ret) ElementNamesAsKeys.Add(element.Name);
+        return ret;
+    }
+
+    internal HashSet<string> ElementNamesAsKeys = [];
+    internal HashSet<string> LayoutNamesAsKeys = [];
 
     /// <summary>
     /// Tries to get previously registered layout by name.
@@ -198,6 +235,25 @@ public unsafe class Controller
         if(!TryRegisterElement(UniqueName, element, overwrite))
         {
             throw new InvalidOperationException($"RegisterElement failed: Could not register element {UniqueName}");
+        }
+    }
+
+    public void RegisterElementFromCode(string ExportString, bool overwrite = false)
+    {
+        if(!TryRegisterElementFromCode(ExportString, out var ret, overwrite))
+        {
+            throw new InvalidOperationException($"RegisterElementFromCode failed: Could not register element {ExportString.Trim(100)}");
+        }
+    }
+
+    public void RegisterElementsFromMultilineCode(string ExportStringPerLine, bool overwrite = false)
+    {
+        foreach(var ExportString in ExportStringPerLine.Split("\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if(!TryRegisterElementFromCode(ExportString, out var ret, overwrite))
+            {
+                throw new InvalidOperationException($"RegisterElementFromCode failed: Could not register element {ExportString.Trim(100)}");
+            }
         }
     }
 
@@ -277,6 +333,18 @@ public unsafe class Controller
         return FakeParty.Get();
     }
 
+    public void ApplySingleLayoutOverride(string key, Layout value)
+    {
+        Layouts[key] = value.DSFClone();
+        OriginalLayoutsDirect[key] = value.DSFClone();
+    }
+
+    public void ApplySingleElementOverride(string key, Element value)
+    {
+        Elements[key] = value.DSFClone();
+        OriginalElementsDirect[key] = value.DSFClone();
+    }
+
     public void ApplyOverrides()
     {
         foreach(var x in Script.InternalData.Overrides.Elements)
@@ -284,14 +352,24 @@ public unsafe class Controller
             if(Elements.ContainsKey(x.Key))
             {
                 PluginLog.Debug($"[{Script.InternalData.FullName}] Overriding {x.Key} element with custom data");
-                Elements[x.Key] = x.Value.JSONClone();
+                Elements[x.Key] = x.Value.DSFClone();
+                OriginalElementsDirect[x.Key] = x.Value.DSFClone();
+            }
+        }
+        foreach(var x in Script.InternalData.Overrides.Layouts)
+        {
+            if(Layouts.ContainsKey(x.Key))
+            {
+                PluginLog.Debug($"[{Script.InternalData.FullName}] Overriding {x.Key} layout with custom data");
+                Layouts[x.Key] = x.Value.DSFClone();
+                OriginalLayoutsDirect[x.Key] = x.Value.DSFClone();
             }
         }
     }
 
     public void SaveOverrides()
     {
-        if(Script.InternalData.Overrides.Elements.Count > 0)
+        if(Script.InternalData.Overrides.Elements.Count > 0 || Script.InternalData.Overrides.Layouts.Count > 0)
         {
             EzConfig.SaveConfiguration(Script.InternalData.Overrides, Script.InternalData.OverridesPath, true, false);
         }
@@ -395,4 +473,41 @@ public unsafe class Controller
             }
         }
     }
+
+    public RolePosition RolePosition
+    {
+        get
+        {
+            if(P.PriorityPopupWindow?.Assignments != null)
+            {
+                for(var i = 0; i < P.PriorityPopupWindow.Assignments.Count; i++)
+                {
+                    var ass = P.PriorityPopupWindow.Assignments[i];
+                    if(ass.IsInParty(false, out var m) && m.NameWithWorld == Splatoon.BasePlayer.GetNameWithWorld())
+                    {
+                        return PriorityPopupWindow.RolePositions.SafeSelect(i);
+                    }
+                }
+            }
+            return default;
+        }
+    }
+
+    /// <summary>
+    /// Provides access to unmodified copies of elements that were registered during OnSetup call. Will never be rendered, they are only for reference purposes.
+    /// </summary>
+    public ReadOnlyDictionary<string, Element> OriginalElements => OriginalElementsDirect.AsReadOnly();
+
+    /// <summary>
+    /// Provides access to unmodified copies of layouts that were registered during OnSetup call. Will never be rendered, they are only for reference purposes.
+    /// </summary>
+    public ReadOnlyDictionary<string, Layout> OriginalLayouts => OriginalLayoutsDirect.AsReadOnly();
+    internal void StoreOriginalElements()
+    {
+        this.OriginalElementsDirect = this.Elements.DSFClone();
+        this.OriginalLayoutsDirect = this.Layouts.DSFClone();
+        PluginLog.Debug($"Stored {this.OriginalElementsDirect?.Count} original elements and {this.OriginalLayoutsDirect?.Count} original layouts");
+    }
+    internal Dictionary<string, Layout> OriginalLayoutsDirect { get; private set; }
+    internal Dictionary<string, Element> OriginalElementsDirect { get; private set; }
 }

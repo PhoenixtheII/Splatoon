@@ -1,4 +1,7 @@
-﻿using Dalamud.Game.ClientState.Objects.Types;
+﻿using Dalamud.Game.ClientState.Objects.SubKinds;
+using Dalamud.Game.ClientState.Objects.Types;
+using ECommons.Collections;
+using ECommons.CSExtensions;
 using ECommons.ExcelServices;
 using ECommons.GameFunctions;
 using ECommons.MathHelpers;
@@ -12,6 +15,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using TerraFX.Interop.Windows;
 using static System.Net.Mime.MediaTypeNames;
 
 namespace Splatoon.RenderEngines;
@@ -20,80 +24,92 @@ namespace Splatoon.RenderEngines;
 /// </summary>
 public static unsafe class CommonRenderUtils
 {
-    internal static string ProcessPlaceholders(this string s, IGameObject go)
+    internal static string ProcessPlaceholders(this string s, IGameObject go, Element element)
     {
         var ret = s
-        .Replace("$OBJECTID", $"{go.EntityId.Format()}")
-        .Replace("$DATAID", $"{go.DataId.Format()}")
-        .Replace("$HITBOXR", $"{go.HitboxRadius:F1}")
-        .Replace("$KIND", $"{go.ObjectKind}")
-        .Replace("$NPCID", $"{go.Struct()->GetNameId().Format()}")
-        .Replace("$LIFE", $"{go.GetLifeTimeSeconds():F1}")
-        .Replace("$DISTANCE", $"{Vector3.Distance((BasePlayer?.Position ?? Vector3.Zero), go.Position):F1}")
-        .Replace("\\n", "\n")
-        .Replace("$MSTATUS", $"{(*(int*)(go.Address + 0x104)).Format()}");
-        if(go is IBattleChara chr)
+        .Replace("$ELEMENT", $"{element.Name}");
+        if(go != null)
         {
-            ret = ret
-            .Replace("$MODELID", $"{chr.ModelId.Format()}")
-            .Replace("$NAMEID", $"{chr.NameId.Format()}")
-            .Replace("$STLP", $"{chr.StatusLoop.Format()}")
-            .Replace("$TETHER", $"{chr.Struct()->Vfx.Tethers.ToArray().Where(x => x.Id != 0).Select(x => $"{x.Id}").Print(",")}")
-            .Replace("$TRANSFORM", $"{((int)chr.GetTransformationID()).Format()}");
-            if(ret.Contains("$STREM:"))
+            ret = ret.Replace("$OBJECTID", $"{go.EntityId.Format()}")
+            .Replace("$DATAID", $"{go.DataId.Format()}")
+            .Replace("$GIMMICKID", $"{go.Struct()->GimmickId.Format()}")
+            .Replace("$ESTATE", $"{go.Struct()->EventState.ToInt().Format()}")
+            .Replace("$EVENTID", $"{go.Struct()->EventId.Id.ToInt().Format()}")
+            .Replace("$HITBOXR", $"{go.HitboxRadius:F1}")
+            .Replace("$KIND", $"{go.ObjectKind}")
+            .Replace("$VFLAGS", $"{go.Struct()->RenderFlags}")
+            .Replace("$NPCID", $"{go.Struct()->GetNameId().Format()}")
+            .Replace("$LIFE", $"{go.GetLifeTimeSeconds():F1}")
+            .Replace("$DISTANCE", $"{Vector3.Distance(BasePlayer?.Position ?? Vector3.Zero, go.Position):F1}")
+            .Replace("\\n", "\n")
+            .Replace("$MSTATUS", $"{(*(int*)(go.Address + 0x104)).Format()}");
+            if(go is IEventObj eobj)
             {
-                try
+                ret = ret
+                .Replace("$ANIMATIONID", $"{eobj.AnimationId.Format()}");
+            }
+            if(go.IsBattleChara(out var chr))
+            {
+                ret = ret
+                .Replace("$MODELID", $"{chr.ModelId.Format()}")
+                .Replace("$NAMEID", $"{chr.NameId.Format()}")
+                .Replace("$STLP", $"{chr.StatusLoop.Format()}")
+                .Replace("$TETHER", $"{chr.Struct()->Vfx.Tethers.ToArray().Where(x => x.Id != 0).Select(x => $"{x.Id}").Print(",")}")
+                .Replace("$TRANSFORM", $"{((int)chr.GetTransformationID()).Format()}");
+                if(ret.Contains("$STREM:"))
                 {
-                    var match = Regex.Match(ret, @"\$STREM:(\d+):(.*?)\$");
-                    if(match.Success && int.TryParse(match.Groups[1].Value, out var statusId) && chr.StatusList.TryGetFirst(s => s.StatusId == statusId, out var status))
+                    try
                     {
-                        ret = ret.Replace(match.Groups[0].Value, $"{status.RemainingTime.ToString(match.Groups[2].Value)}");
+                        var match = Regex.Match(ret, @"\$STREM:(\d+):(.*?)\$");
+                        if(match.Success && int.TryParse(match.Groups[1].Value, out var statusId) && chr.StatusList.TryGetFirst(s => s.StatusId == statusId, out var status))
+                        {
+                            ret = ret.Replace(match.Groups[0].Value, $"{status.RemainingTime.ToString(match.Groups[2].Value)}");
+                        }
+                    }
+                    catch(Exception e)
+                    {
+                        e.Log();
                     }
                 }
-                catch(Exception e)
+                if(ret.Contains("$CAST:"))
                 {
-                    e.Log();
-                }
-            }
-            if(ret.Contains("$CAST:"))
-            {
-                try
-                {
-                    var match = Regex.Match(ret, @"\$CAST:(.*?)\$");
-                    if(match.Success)
+                    try
                     {
-                        if(chr.IsCasting())
+                        var match = Regex.Match(ret, @"\$CAST:(.*?)\$");
+                        if(match.Success)
                         {
-                            ret = ret.Replace(match.Groups[0].Value, $"{(chr.TotalCastTime - chr.CurrentCastTime).ToString(match.Groups[1].Value)}")
-                                .Replace("$CASTNAME", ExcelActionHelper.GetActionName(chr.CastActionId));
+                            if(chr.IsCasting())
+                            {
+                                ret = ret.Replace(match.Groups[0].Value, $"{(chr.CastInfo.TotalCastTime - chr.CastInfo.CurrentCastTime).ToString(match.Groups[1].Value)}")
+                                    .Replace("$CASTNAME", ExcelActionHelper.GetActionName(chr.CastInfo.ActionId));
+                            }
+                            else
+                            {
+                                ret = ret.Replace(match.Groups[0].Value, "").Replace("$CASTNAME", ExcelActionHelper.GetActionName(chr.CastInfo.ActionId));
+                            }
                         }
                         else
                         {
-                            ret = ret.Replace(match.Groups[0].Value, "").Replace("$CASTNAME", ExcelActionHelper.GetActionName(chr.CastActionId));
+                            castFallback();
                         }
                     }
-                    else
+                    catch(Exception e)
                     {
+                        e.Log();
                         castFallback();
                     }
                 }
-                catch(Exception e)
+                else
                 {
-                    e.Log();
                     castFallback();
                 }
+                void castFallback()
+                {
+                    ret = ret.Replace("$CAST", chr.Struct()->GetCastInfo() != null ? $"[{chr.CastInfo.ActionId.Format()}] {chr.CastInfo.CurrentCastTime}/{chr.CastInfo.TotalCastTime}" : "");
+                }
             }
-            else
-            {
-                castFallback();
-            }
-            void castFallback()
-            {
-                ret = ret.Replace("$CAST", chr.Struct()->GetCastInfo() != null ? $"[{chr.CastActionId.Format()}] {chr.CurrentCastTime}/{chr.TotalCastTime}" : "");
-            }
+            ret = ret.Replace("$NAME", go.Name.ToString());
         }
-        ret = ret
-            .Replace("$NAME", go.Name.ToString());
         return ret;
     }
 
@@ -168,7 +184,7 @@ public static unsafe class CommonRenderUtils
 
     internal static bool IsElementObjectMatches(Layout layout, Element element, bool isTargetable, IGameObject gameObject)
     {
-        return 
+        return
             (!element.onlyTargetable || isTargetable)
             && (!element.onlyUnTargetable || !isTargetable)
             && (element.IsDead == null || element.IsDead == gameObject.IsDead)
@@ -185,9 +201,9 @@ public static unsafe class CommonRenderUtils
     {
         if(element.UseDistanceSourcePlaceholder)
         {
-            foreach(var p in element.DistanceSourcePlaceholder) 
+            foreach(var p in element.DistanceSourcePlaceholder)
             {
-                var pos = Utils.GetFacePositions(layout, element, go, p);
+                var pos = Utils.GetFacePositions(layout, go, p);
                 foreach(var x in pos)
                 {
                     if(Vector3.Distance(go.Position, x).InRange(element.DistanceMin, element.DistanceMax).Invert(element.LimitDistanceInvert)) return true;
@@ -198,6 +214,75 @@ public static unsafe class CommonRenderUtils
         else
         {
             return Vector3.Distance(go.GetPositionXZY(), new(element.DistanceSourceX, element.DistanceSourceY, element.DistanceSourceZ)).InRange(element.DistanceMin, element.DistanceMax).Invert(element.LimitDistanceInvert);
+        }
+    }
+
+    internal static List<Vector3> GetPointsFromPlaceholderList(Layout layout, IGameObject go, List<string> placeholders)
+    {
+        var ret = new List<Vector3>();
+        foreach(var p in placeholders)
+        {
+            var pos = Utils.GetFacePositions(layout, go, p);
+            foreach(var x in pos)
+            {
+                ret.Add(x);
+            }
+        }
+        return ret;
+    }
+
+    internal readonly record struct RefOffCoords(float refX, float refY, float refZ, float offX, float offY, float offZ);
+    internal static OneOrMany<RefOffCoords> ProcessLineAtFixedCoords(Element element, Layout layout)
+    {
+        if(!element.UsePlaceholderAsRefPosition && !element.UsePlaceholderAsOffPosition)
+        {
+            return new(new RefOffCoords(element.refX, element.refY, element.refZ, element.offX, element.offY, element.offZ));
+        }
+        else
+        {
+            var ret = new List<RefOffCoords>();
+            List<Vector3> posA = element.UsePlaceholderAsRefPosition ? CommonRenderUtils.GetPointsFromPlaceholderList(layout, null, element.PlaceholdersRefPosition) : [element.RefPosition];
+            List<Vector3> posB = element.UsePlaceholderAsOffPosition ? CommonRenderUtils.GetPointsFromPlaceholderList(layout, null, element.PlaceholdersOffPosition) : [element.OffPosition];
+            if(element.PairingMode == PairingMode.One_to_one)
+            {
+                for(int i = 0; i < Math.Min(posA.Count, posB.Count); i++)
+                {
+                    var r = posA[i];
+                    var o = posB[i];
+                    ret.Add(new(r.X, r.Z, r.Y, o.X, o.Z, o.Y));
+                }
+            }
+            else if(element.PairingMode == PairingMode.Every_to_every)
+            {
+                foreach(var r in posA)
+                {
+                    foreach(var o in posB)
+                    {
+                        ret.Add(new(r.X, r.Z, r.Y, o.X, o.Z, o.Y));
+                    }
+                }
+            }
+            return new(ret);
+        }
+    }
+
+    internal readonly record struct RefCoords(float refX, float refY, float refZ);
+
+    internal static OneOrMany<RefCoords> ProcessFixedPositionShape(Element element, Layout layout)
+    {
+        if(!element.UsePlaceholderAsRefPosition)
+        {
+            return new(new RefCoords(element.refX, element.refY, element.refZ));
+        }
+        else
+        {
+            var ret = new List<RefCoords>();
+            List<Vector3> posA = CommonRenderUtils.GetPointsFromPlaceholderList(layout, null, element.PlaceholdersRefPosition);
+            foreach(var r in posA)
+            {
+                ret.Add(new(r.X, r.Z, r.Y));
+            }
+            return new(ret);
         }
     }
 }
